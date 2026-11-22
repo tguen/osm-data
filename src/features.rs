@@ -31,6 +31,7 @@ impl LonLat {
     }
 }
 
+// FIXME make TagString w max 255 chars
 ///
 pub type TagMap = HashMap<String, String>;
 
@@ -77,16 +78,19 @@ pub struct Metadata {
     pub version: u32,
 
     ///
-    pub changeset: u64,
+    pub changeset: Option<u64>,
 
     ///
-    pub user_id: u64,
+    pub user_id: Option<u64>,
 
     ///
-    pub user_name: String,
+    pub user_name: Option<String>,
 
     ///
-    pub timestamp: String,
+    pub timestamp: Option<String>,
+
+    /// A feature that has been "deleted" on the server will have visible=false, else true
+    pub visible: bool,
 }
 
 // Common
@@ -159,11 +163,6 @@ impl Node {
     }
 
     ///
-    pub fn properties_mut(&mut self) -> &mut FeatureProperties {
-        &mut self.properties
-    }
-
-    ///
     pub fn add_tag(&mut self, key: String, val: String) {
         self.properties.tags.insert(key, val);
     }
@@ -186,6 +185,7 @@ pub struct Way {
     ///
     pub properties: FeatureProperties,
 
+    // FIXME max length 2000
     ///
     pub nodes: Vec<i64>,
 }
@@ -219,11 +219,6 @@ impl Way {
             },
             nodes,
         })
-    }
-
-    ///
-    pub fn properties_mut(&mut self) -> &mut FeatureProperties {
-        &mut self.properties
     }
 
     ///
@@ -297,11 +292,6 @@ impl Relation {
     }
 
     ///
-    pub fn properties_mut(&mut self) -> &mut FeatureProperties {
-        &mut self.properties
-    }
-
-    ///
     pub fn add_tag(&mut self, key: String, val: String) {
         self.properties.tags.insert(key, val);
     }
@@ -336,7 +326,7 @@ pub struct DataSet {
     pub rels: HashMap<i64, Relation>,
 }
 
-// Tests
+// Tests /////////////////////////////////////////
 
 #[cfg(test)]
 mod tests {
@@ -374,15 +364,16 @@ mod tests {
 
     #[test]
     fn existing_node() {
-        // https://overpass-turbo.eu/s/2zxU
+        // https://overpass-turbo.eu/?q=bm9kZSgyNzU2NTEwNSk7CiguXzs-O8SNCm91dCBtZXRhOw
         let nairobi = Node::from(
             27565105,
             Metadata {
                 version: 48,
-                timestamp: String::from("2026-10-14T09:46:23Z"),
-                changeset: 190496250,
-                user_id: 24636355,
-                user_name: String::from("L Leung"),
+                timestamp: Some("2026-10-14T09:46:23Z".into()),
+                changeset: Some(190496250),
+                user_id: Some(24636355),
+                user_name: Some("L Leung".into()),
+                visible: true,
             },
             tags_from_pairs(&[
                 // some subset of real tags
@@ -397,5 +388,7 @@ mod tests {
         assert_eq!(nairobi.properties.id_num, 27565105);
         assert_eq!(nairobi.properties.state, FeatureState::Unmodified);
         assert_eq!(nairobi.properties.tags["name"], String::from("Nairobi"));
+        assert_eq!(nairobi.properties.tags["place"], String::from("city"));
+        assert_eq!(nairobi.properties.tags["wikidata"], String::from("Q3870"));
     }
 }

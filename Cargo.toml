@@ -5,3 +5,4 @@ edition = "2024"
 
 [dependencies]
 geo-types = "0.7.20"
+xml = "1.4.0"
