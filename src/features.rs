@@ -1,5 +1,6 @@
 use crate::error::Error::{self, NonNegativeIdNum};
 
+use std::any::TypeId;
 use std::collections::HashMap;
 use std::vec::Vec;
 
@@ -38,26 +39,45 @@ impl LonLat {
 pub type TagMap = HashMap<String, String>;
 
 ///
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum FeatureType {
-    /// Indicates the paired id number refers to a [Node] object
-    Node,
-
-    /// Indicates the paired id number refers to a [Way] object
-    Way,
-
-    /// Indicates the paired id number refers to a [Relation] object
-    Relation,
+pub trait Identify {
+    /// Get a FeatureId that uniquely identifies a feature
+    fn get_id(&self) -> FeatureId;
 }
 
 /// A unique identifier for an OSM feature
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FeatureId {
-    /// Feature type; node, way, or relation
-    pub ftype: FeatureType,
+    /// Feature type; Node, Way, or Relation
+    type_id: TypeId,
 
     /// A numeric identifier; the value is unique among features of the same type
-    pub val: i64,
+    val: i64,
+}
+
+impl FeatureId {
+    pub fn from<T: 'static>(val: i64) -> Self
+    where
+        T: Identify,
+    {
+        let type_id = TypeId::of::<T>();
+        Self { type_id, val }
+    }
+
+    pub fn value(&self) -> i64 {
+        self.val
+    }
+
+    pub fn is_node(&self) -> bool {
+        self.type_id == TypeId::of::<Node>()
+    }
+
+    pub fn is_way(&self) -> bool {
+        self.type_id == TypeId::of::<Way>()
+    }
+
+    pub fn is_relation(&self) -> bool {
+        self.type_id == TypeId::of::<Relation>()
+    }
 }
 
 ///
@@ -85,14 +105,6 @@ pub struct Metadata {
     pub visible: bool,
 }
 
-// Common
-
-///
-pub trait Identify {
-    /// Get a FeatureId that uniquely identifies a feature
-    fn get_id(&self) -> FeatureId;
-}
-
 // Node //////////////////////////////////////////
 
 ///
@@ -112,14 +124,14 @@ impl Node {
     /// Create a node using data from the database, e.g. when parsing API response
     pub fn from(metadata: Metadata, tags: TagMap, location: LonLat) -> Self {
         Self {
-            metadata: metadata,
+            metadata,
             tags,
             location,
         }
     }
 
     ///
-    pub fn new_from_coord(id_num: i64, location: LonLat) -> Result<Self, Error> {
+    pub fn new(id_num: i64, location: LonLat) -> Result<Self, Error> {
         if id_num >= 0 {
             return Err(NonNegativeIdNum);
         }
@@ -147,10 +159,7 @@ impl Node {
 
 impl Identify for Node {
     fn get_id(&self) -> FeatureId {
-        FeatureId {
-            ftype: FeatureType::Node,
-            val: self.metadata.id_num,
-        }
+        FeatureId::from::<Self>(self.metadata.id_num)
     }
 }
 
@@ -174,14 +183,14 @@ impl Way {
     ///
     pub fn from(metadata: Metadata, tags: TagMap, nodes: Vec<i64>) -> Self {
         Self {
-            metadata: metadata,
+            metadata,
             tags,
             nodes,
         }
     }
 
     ///
-    pub fn new_from_node_ids(id_num: i64, nodes: Vec<i64>) -> Result<Self, Error> {
+    pub fn new(id_num: i64, nodes: Vec<i64>) -> Result<Self, Error> {
         if id_num >= 0 {
             return Err(NonNegativeIdNum);
         }
@@ -209,14 +218,11 @@ impl Way {
 
 impl Identify for Way {
     fn get_id(&self) -> FeatureId {
-        FeatureId {
-            ftype: FeatureType::Way,
-            val: self.metadata.id_num,
-        }
+        FeatureId::from::<Self>(self.metadata.id_num)
     }
 }
 
-pub fn nodes_to_refs(nodes: &[Node]) -> Vec<i64> {
+pub fn nodes_to_ids(nodes: &[Node]) -> Vec<i64> {
     nodes.iter().map(|n| n.get_id().val).collect()
 }
 
@@ -240,14 +246,14 @@ impl Relation {
     /// Create a relation from
     pub fn from(metadata: Metadata, tags: TagMap, members: Vec<(String, FeatureId)>) -> Self {
         Self {
-            metadata: metadata,
+            metadata,
             tags,
             members,
         }
     }
 
     ///
-    pub fn new_from_feature_ids(id_num: i64, feature_refs: &[FeatureId]) -> Result<Self, Error> {
+    pub fn new(id_num: i64, feature_refs: &[FeatureId]) -> Result<Self, Error> {
         if id_num >= 0 {
             return Err(NonNegativeIdNum);
         }
@@ -278,10 +284,7 @@ impl Relation {
 
 impl Identify for Relation {
     fn get_id(&self) -> FeatureId {
-        FeatureId {
-            ftype: FeatureType::Relation,
-            val: self.metadata.id_num,
-        }
+        FeatureId::from::<Self>(self.metadata.id_num)
     }
 }
 
@@ -305,6 +308,7 @@ pub struct DataSet {
 
     /// A map of relation features indexed by relation id
     pub rels: HashMap<i64, Relation>,
+
     // TODO get nodes from way(s)
     // TODO get members from rel(s)
 }
@@ -325,23 +329,23 @@ mod tests {
 
     #[test]
     fn new_positive_id() {
-        let n = Node::new_from_coord(1, LonLat::from_ints(0, 0));
+        let n = Node::new(1, LonLat::from_ints(0, 0));
         assert!(n.is_err());
     }
 
     #[test]
     fn create() {
         let nodes = vec![
-            Node::new_from_coord(-1, LonLat::from_ints(-122_6700000, 45_5200000)).unwrap(),
-            Node::new_from_coord(-2, LonLat::from_floats(-122.67, 45.53)).unwrap(),
-            Node::new_from_coord(-3, LonLat::from_floats(-122.67, 45.55)).unwrap(),
+            Node::new(-1, LonLat::from_ints(-122_6700000, 45_5200000)).unwrap(),
+            Node::new(-2, LonLat::from_floats(-122.67, 45.53)).unwrap(),
+            Node::new(-3, LonLat::from_floats(-122.67, 45.55)).unwrap(),
         ];
-        let way = Way::new_from_node_ids(-1, nodes_to_refs(&nodes)).unwrap();
+        let way = Way::new(-1, nodes_to_ids(&nodes)).unwrap();
         assert_eq!(way.nodes.len(), 3);
 
         let mut ids = nodes.iter().map(|n| n.get_id()).collect::<Vec<FeatureId>>();
         ids.push(way.get_id());
-        let rel = Relation::new_from_feature_ids(-1, &ids).unwrap();
+        let rel = Relation::new(-1, &ids).unwrap();
         assert_eq!(rel.members.len(), nodes.len() + 1);
     }
 

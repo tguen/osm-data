@@ -60,7 +60,7 @@ const _ATTR_API_MAX_ELEM: &str = "maximum_elements";
 /// Read a file in [OSM XML](https://wiki.openstreetmap.org/wiki/OSM_XML)
 /// format and return a boxed [DataSet] built from the file contents, or an
 /// [XmlParseError] if parsing fails.
-pub fn read(file: &File) -> Result<Box<DataSet>, Error> {
+pub fn read_features(file: &File) -> Result<Box<DataSet>, Error> {
     // FIXME needs to read both files and raw data from http queries
     let file = BufReader::new(file);
     let reader = EventReader::new(file);
@@ -148,21 +148,21 @@ pub fn read(file: &File) -> Result<Box<DataSet>, Error> {
                         stack.push(ELEM_RELATION);
                     }
                     ELEM_WAYNODE => {
+                        // FIXME unwrap
+                        let stack_top = *stack.last().unwrap();
                         let Some(feature_id) = editing else {
                             return Err(XmlParseError(format!(
                                 "unexpected element <{}>",
                                 ELEM_WAYNODE
                             )));
                         };
-                        if feature_id.ftype != FeatureType::Way
-                            || *stack.last().unwrap() != ELEM_WAY
-                        {
+                        if !feature_id.is_way() || stack_top != ELEM_WAY {
                             return Err(XmlParseError(format!(
                                 "invalid state while parsing <{}>",
                                 ELEM_WAYNODE
                             )));
                         }
-                        let Some(way) = data.ways.get_mut(&feature_id.val) else {
+                        let Some(way) = data.ways.get_mut(&feature_id.value()) else {
                             return Err(XmlParseError(format!(
                                 "<{}> for missing {}",
                                 ELEM_WAYNODE, ELEM_WAY
@@ -171,21 +171,21 @@ pub fn read(file: &File) -> Result<Box<DataSet>, Error> {
                         way.nodes.push(get_node_ref(&attributes)?);
                     }
                     ELEM_MEMBER => {
+                        // FIXME unwrap
+                        let stack_top = *stack.last().unwrap();
                         let Some(feature_id) = editing else {
                             return Err(XmlParseError(format!(
                                 "unexpected element <{}>",
                                 ELEM_MEMBER
                             )));
                         };
-                        if feature_id.ftype != FeatureType::Relation
-                            || *stack.last().unwrap() != ELEM_RELATION
-                        {
+                        if !feature_id.is_relation() || stack_top != ELEM_RELATION {
                             return Err(XmlParseError(format!(
                                 "invalid state while parsing <{}>",
                                 ELEM_MEMBER
                             )));
                         }
-                        let Some(rel) = data.rels.get_mut(&feature_id.val) else {
+                        let Some(rel) = data.rels.get_mut(&feature_id.value()) else {
                             return Err(XmlParseError(format!(
                                 "<{}> for missing {}",
                                 ELEM_MEMBER, ELEM_RELATION
@@ -194,63 +194,15 @@ pub fn read(file: &File) -> Result<Box<DataSet>, Error> {
                         rel.members.push(get_member(&attributes)?);
                     }
                     ELEM_TAG => {
+                        // FIXME unwrap
+                        let stack_top = *stack.last().unwrap();
                         let Some(feature_id) = editing else {
                             return Err(XmlParseError(format!(
                                 "unexpected element <{}>",
                                 ELEM_TAG
                             )));
                         };
-                        let (key, val) = get_kv(&attributes)?;
-                        match feature_id.ftype {
-                            FeatureType::Node => {
-                                if *stack.last().unwrap() != ELEM_NODE {
-                                    // FIXME unwrap
-                                    return Err(XmlParseError(format!(
-                                        "invalid state while parsing <{}>",
-                                        ELEM_TAG
-                                    )));
-                                }
-                                let Some(n) = data.nodes.get_mut(&feature_id.val) else {
-                                    return Err(XmlParseError(format!(
-                                        "<{}> for missing {}",
-                                        ELEM_TAG, ELEM_NODE
-                                    )));
-                                };
-                                n.add_tag(key, val);
-                            }
-                            FeatureType::Way => {
-                                if *stack.last().unwrap() != ELEM_WAY {
-                                    // FIXME unwrap
-                                    return Err(XmlParseError(format!(
-                                        "invalid state while parsing <{}>",
-                                        ELEM_TAG
-                                    )));
-                                }
-                                let Some(w) = data.ways.get_mut(&feature_id.val) else {
-                                    return Err(XmlParseError(format!(
-                                        "<{}> for missing {}",
-                                        ELEM_TAG, ELEM_WAY
-                                    )));
-                                };
-                                w.add_tag(key, val);
-                            }
-                            FeatureType::Relation => {
-                                if *stack.last().unwrap() != ELEM_RELATION {
-                                    // FIXME unwrap
-                                    return Err(XmlParseError(format!(
-                                        "invalid state while parsing <{}>",
-                                        ELEM_TAG
-                                    )));
-                                }
-                                let Some(r) = data.rels.get_mut(&feature_id.val) else {
-                                    return Err(XmlParseError(format!(
-                                        "<{}> for missing {}",
-                                        ELEM_TAG, ELEM_RELATION
-                                    )));
-                                };
-                                r.add_tag(key, val);
-                            }
-                        }
+                        add_tag(&feature_id, &attributes, stack_top, &mut data)?;
                     }
                     ELEM_BOUNDS | ELEM_NOTE | ELEM_META => {}
                     _ => {
@@ -333,17 +285,6 @@ fn get_member(attrs: &TagMap) -> Result<(String, FeatureId), Error> {
             ELEM_MEMBER
         )));
     };
-    let t = match t.as_str() {
-        ELEM_NODE => FeatureType::Node,
-        ELEM_WAY => FeatureType::Way,
-        ELEM_RELATION => FeatureType::Relation,
-        _ => {
-            return Err(XmlParseError(format!(
-                "<{}> has unrecognized type: {}",
-                ELEM_MEMBER, t
-            )));
-        }
-    };
     let id = match id.parse::<i64>() {
         Ok(val) => val,
         Err(_) => {
@@ -353,10 +294,26 @@ fn get_member(attrs: &TagMap) -> Result<(String, FeatureId), Error> {
             )));
         }
     };
-    Ok((role.clone(), FeatureId { ftype: t, val: id }))
+    let feat_id = match t.as_str() {
+        ELEM_NODE => FeatureId::from::<Node>(id),
+        ELEM_WAY => FeatureId::from::<Way>(id),
+        ELEM_RELATION => FeatureId::from::<Relation>(id),
+        _ => {
+            return Err(XmlParseError(format!(
+                "<{}> has unrecognized type: {}",
+                ELEM_MEMBER, t
+            )));
+        }
+    };
+    Ok((role.clone(), feat_id))
 }
 
-fn get_kv(attrs: &TagMap) -> Result<(String, String), Error> {
+fn add_tag(
+    feature_id: &FeatureId,
+    attrs: &TagMap,
+    stack_top: &str,
+    data: &mut Box<DataSet>,
+) -> Result<(), Error> {
     let Some(key) = attrs.get(ATTR_KEY) else {
         return Err(XmlParseError(format!(
             "<{}> missing attribute: {}",
@@ -369,7 +326,58 @@ fn get_kv(attrs: &TagMap) -> Result<(String, String), Error> {
             ELEM_TAG, key
         )));
     };
-    Ok((key.clone(), val.clone()))
+    let (key, val) = (key.clone(), val.clone());
+
+    if feature_id.is_node() {
+        if stack_top != ELEM_NODE {
+            // FIXME unwrap
+            return Err(XmlParseError(format!(
+                "invalid state while parsing <{}>",
+                ELEM_TAG
+            )));
+        }
+        let Some(n) = data.nodes.get_mut(&feature_id.value()) else {
+            return Err(XmlParseError(format!(
+                "<{}> for missing {}",
+                ELEM_TAG, ELEM_NODE
+            )));
+        };
+        n.add_tag(key, val);
+    } else if feature_id.is_way() {
+        if stack_top != ELEM_WAY {
+            return Err(XmlParseError(format!(
+                "invalid state while parsing <{}>",
+                ELEM_TAG
+            )));
+        }
+        let Some(w) = data.ways.get_mut(&feature_id.value()) else {
+            return Err(XmlParseError(format!(
+                "<{}> for missing {}",
+                ELEM_TAG, ELEM_WAY
+            )));
+        };
+        w.add_tag(key, val);
+    } else if feature_id.is_relation() {
+        if stack_top != ELEM_RELATION {
+            return Err(XmlParseError(format!(
+                "invalid state while parsing <{}>",
+                ELEM_TAG
+            )));
+        }
+        let Some(r) = data.rels.get_mut(&feature_id.value()) else {
+            return Err(XmlParseError(format!(
+                "<{}> for missing {}",
+                ELEM_TAG, ELEM_RELATION
+            )));
+        };
+        r.add_tag(key, val);
+    } else {
+        return Err(XmlParseError(format!(
+            "<{}> for unknown feature type",
+            ELEM_TAG
+        )));
+    }
+    Ok(())
 }
 
 fn attrs_to_map(attrs: Vec<OwnedAttribute>) -> TagMap {
@@ -402,7 +410,7 @@ mod tests {
         let Ok(file) = File::open(file) else {
             panic!("file not found");
         };
-        let data = match osm_xml::read(&file) {
+        let data = match osm_xml::read_features(&file) {
             Ok(data) => data,
             Err(e) => {
                 eprintln!("{e}");
