@@ -19,6 +19,20 @@ const ELEM_WAYNODE: &str = "nd";
 const ELEM_MEMBER: &str = "member";
 const ELEM_TAG: &str = "tag";
 
+// TODO
+const _ELEM_CHANGESET: &str = "changeset";
+const _ELEM_DISCUSSION: &str = "discussion";
+const _ELEM_COMMENT: &str = "comment";
+
+// TODO API
+const _ELEM_API: &str = "api";
+const _ELEM_API_VER: &str = "version";
+const _ELEM_API_STATUS: &str = "status";
+const _ELEM_API_TIMEOUT: &str = "timeout";
+const _ELEM_API_WN: &str = "waynodes";
+const _ELEM_API_RM: &str = "relationmembers";
+const _ELEM_API_CS: &str = "changesets";
+
 // OSM XML attribute names
 const ATTR_ID: &str = "id";
 const ATTR_LON: &str = "lon";
@@ -35,8 +49,17 @@ const ATTR_ROLE: &str = "role";
 const ATTR_KEY: &str = "k";
 const ATTR_VAL: &str = "v";
 
-/// Read a file in [OSM XML](https://wiki.openstreetmap.org/wiki/OSM_XML) format and return a
-/// boxed [DataSet] built from the file contents, or an [XmlParseError] if parsing fails.
+// TODO
+const _ATTR_COMMENT_TIME: &str = "date";
+
+// TODO API
+const _ATTR_API_MIN: &str = "minimum";
+const _ATTR_API_MAX: &str = "maximum";
+const _ATTR_API_MAX_ELEM: &str = "maximum_elements";
+
+/// Read a file in [OSM XML](https://wiki.openstreetmap.org/wiki/OSM_XML)
+/// format and return a boxed [DataSet] built from the file contents, or an
+/// [XmlParseError] if parsing fails.
 pub fn read(file: &File) -> Result<Box<DataSet>, Error> {
     // FIXME needs to read both files and raw data from http queries
     let file = BufReader::new(file);
@@ -85,18 +108,13 @@ pub fn read(file: &File) -> Result<Box<DataSet>, Error> {
                             )));
                         }
                         let n = {
-                            let common_data = get_id_metadata(&attributes)?;
+                            let metadata = get_metadata(&attributes)?;
                             let lon = parse_option::<f64>(&attributes.get(ATTR_LON))?;
                             let lat = parse_option::<f64>(&attributes.get(ATTR_LAT))?;
-                            Node::from(
-                                common_data.0,
-                                common_data.1,
-                                TagMap::new(),
-                                LonLat::from_floats(lon, lat),
-                            )
+                            Node::from(metadata, TagMap::new(), LonLat::from_floats(lon, lat))
                         };
                         editing = Some(n.get_id());
-                        data.nodes.insert(n.properties.id_num, n);
+                        data.nodes.insert(n.metadata.id_num, n);
                         stack.push(ELEM_NODE);
                     }
                     ELEM_WAY => {
@@ -107,16 +125,11 @@ pub fn read(file: &File) -> Result<Box<DataSet>, Error> {
                             )));
                         }
                         let w = {
-                            let common_data = get_id_metadata(&attributes)?;
-                            Way::from(
-                                common_data.0,
-                                common_data.1,
-                                TagMap::new(),
-                                Vec::new(),
-                            )
+                            let metadata = get_metadata(&attributes)?;
+                            Way::from(metadata, TagMap::new(), Vec::new())
                         };
                         editing = Some(w.get_id());
-                        data.ways.insert(w.properties.id_num, w);
+                        data.ways.insert(w.metadata.id_num, w);
                         stack.push(ELEM_WAY);
                     }
                     ELEM_RELATION => {
@@ -127,16 +140,11 @@ pub fn read(file: &File) -> Result<Box<DataSet>, Error> {
                             )));
                         }
                         let r = {
-                            let common_data = get_id_metadata(&attributes)?;
-                            Relation::from(
-                                common_data.0,
-                                common_data.1,
-                                TagMap::new(),
-                                Vec::new(),
-                            )
+                            let metadata = get_metadata(&attributes)?;
+                            Relation::from(metadata, TagMap::new(), Vec::new())
                         };
                         editing = Some(r.get_id());
-                        data.rels.insert(r.properties.id_num, r);
+                        data.rels.insert(r.metadata.id_num, r);
                         stack.push(ELEM_RELATION);
                     }
                     ELEM_WAYNODE => {
@@ -246,7 +254,7 @@ pub fn read(file: &File) -> Result<Box<DataSet>, Error> {
                     }
                     ELEM_BOUNDS | ELEM_NOTE | ELEM_META => {}
                     _ => {
-                        eprintln!("unexpected element: {}", name.local_name);
+                        eprintln!("unexpected element <{}>", name.local_name);
                     }
                 }
             }
@@ -259,9 +267,10 @@ pub fn read(file: &File) -> Result<Box<DataSet>, Error> {
                         stack.pop();
                         editing = None;
                     }
-                    ELEM_BOUNDS | ELEM_NOTE | ELEM_META | ELEM_MEMBER | ELEM_WAYNODE | ELEM_TAG => {}
+                    ELEM_BOUNDS | ELEM_NOTE | ELEM_META | ELEM_MEMBER | ELEM_WAYNODE | ELEM_TAG => {
+                    }
                     _ => {
-                        eprintln!("unexpected end of element: {}", name.local_name);
+                        eprintln!("unexpected end of element <{}>", name.local_name);
                     }
                 }
                 // eprintln!("{:spaces$}/{name}", "", spaces = stack.len());
@@ -278,25 +287,24 @@ pub fn read(file: &File) -> Result<Box<DataSet>, Error> {
     Ok(data)
 }
 
-fn get_id_metadata(attrs: &TagMap) -> Result<(i64, Metadata), Error> {
+// FIXME check what metadata is required for uploads
+fn get_metadata(attrs: &TagMap) -> Result<Metadata, Error> {
     let id_num = parse_option::<i64>(&attrs.get(ATTR_ID))?;
-    let version = parse_option::<u32>(&attrs.get(ATTR_VER))?; // FIXME
+    let version = parse_option::<u32>(&attrs.get(ATTR_VER))?;
     let changeset = parse_option::<u64>(&attrs.get(ATTR_CHANGE)).ok();
     let user_id = parse_option::<u64>(&attrs.get(ATTR_USERID)).ok();
     let user_name = attrs.get(ATTR_USERNAME).cloned();
     let timestamp = attrs.get(ATTR_TIME).cloned();
     let visible = parse_option::<bool>(&attrs.get(ATTR_VISIBLE)).unwrap_or(true);
-    Ok((
+    Ok(Metadata {
         id_num,
-        Metadata {
-            version,
-            changeset,
-            user_id,
-            user_name,
-            timestamp,
-            visible,
-        },
-    ))
+        version,
+        changeset,
+        user_id,
+        user_name,
+        timestamp,
+        visible,
+    })
 }
 
 fn get_node_ref(attrs: &TagMap) -> Result<i64, Error> {
@@ -376,8 +384,34 @@ fn parse_option<T: FromStr>(opt: &Option<&String>) -> Result<T, Error> {
     match opt {
         Some(str) => match str.parse::<T>() {
             Ok(val) => Ok(val),
-            Err(_) => Err(XmlParseError(String::from("failed to parse attribute"))),
+            Err(_) => Err(XmlParseError("failed to parse attribute".into())),
         },
-        None => Err(XmlParseError(String::from("missing attribute"))),
+        None => Err(XmlParseError("missing attribute".into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::osm_xml;
+    use std::fs::File;
+
+    #[test]
+    fn load_xml() {
+        // https://www.openstreetmap.org/api/0.6/relation/186579
+        let file = "test-data/pdx.osm";
+        let Ok(file) = File::open(file) else {
+            panic!("file not found");
+        };
+        let data = match osm_xml::read(&file) {
+            Ok(data) => data,
+            Err(e) => {
+                eprintln!("{e}");
+                panic!("parse failure");
+            }
+        };
+        assert!(data.nodes.len() == 2528);
+        assert!(data.ways.len() == 231);
+        assert!(data.rels.len() == 1);
+        assert!(data.rels[&186579].members.len() == 232);
     }
 }

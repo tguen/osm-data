@@ -32,61 +32,53 @@ impl LonLat {
 }
 
 // FIXME make TagString w max 255 chars
-///
+/// A set of OSM tags; key-value pairs; each key on a feature is a unique
+/// string with a corresponding value string (which semantically may contain
+/// multiple values, usually separated by semicolons)
 pub type TagMap = HashMap<String, String>;
 
 ///
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FeatureType {
-    ///
+    /// Indicates the paired id number refers to a [Node] object
     Node,
 
-    ///
+    /// Indicates the paired id number refers to a [Way] object
     Way,
 
-    ///
+    /// Indicates the paired id number refers to a [Relation] object
     Relation,
 }
 
-///
+/// A unique identifier for an OSM feature
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FeatureId {
-    ///
+    /// Feature type; node, way, or relation
     pub ftype: FeatureType,
 
-    ///
+    /// A numeric identifier; the value is unique among features of the same type
     pub val: i64,
-}
-
-///
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum FeatureState {
-    ///
-    Unmodified,
-
-    ///
-    Modified,
-
-    ///
-    Deleted,
 }
 
 ///
 #[derive(Clone, Debug)]
 pub struct Metadata {
     ///
+    pub id_num: i64,
+
+    ///
     pub version: u32,
 
     ///
     pub changeset: Option<u64>,
 
-    ///
+    /// The id of the user who last modified the feature
     pub user_id: Option<u64>,
 
-    ///
+    /// The name of the user who last modified the feature
     pub user_name: Option<String>,
 
-    ///
+    /// The time at which the feature was last updated in the database
     pub timestamp: Option<String>,
 
     /// A feature that has been "deleted" on the server will have visible=false, else true
@@ -94,24 +86,6 @@ pub struct Metadata {
 }
 
 // Common
-
-///
-#[derive(Clone, Debug)]
-pub struct FeatureProperties {
-    ///
-    pub id_num: i64,
-
-    ///
-    pub metadata: Option<Metadata>,
-
-    ///
-    pub state: FeatureState,
-
-    ///
-    pub tags: TagMap,
-}
-
-//
 
 ///
 pub trait Identify {
@@ -125,22 +99,21 @@ pub trait Identify {
 #[derive(Clone, Debug)]
 pub struct Node {
     ///
-    pub properties: FeatureProperties,
+    pub metadata: Metadata,
+
+    ///
+    pub tags: TagMap,
 
     ///
     pub location: LonLat,
 }
 
 impl Node {
-    ///
-    pub fn from(id_num: i64, metadata: Metadata, tags: TagMap, location: LonLat) -> Self {
+    /// Create a node using data from the database, e.g. when parsing API response
+    pub fn from(metadata: Metadata, tags: TagMap, location: LonLat) -> Self {
         Self {
-            properties: FeatureProperties {
-                id_num,
-                metadata: Some(metadata),
-                state: FeatureState::Unmodified,
-                tags,
-            },
+            metadata: metadata,
+            tags,
             location,
         }
     }
@@ -152,19 +125,23 @@ impl Node {
         }
 
         Ok(Self {
-            properties: FeatureProperties {
+            metadata: Metadata {
                 id_num,
-                metadata: None,
-                state: FeatureState::Modified,
-                tags: TagMap::new(),
+                version: 0,
+                changeset: None,
+                user_id: None,
+                user_name: None,
+                timestamp: None,
+                visible: true,
             },
+            tags: TagMap::new(),
             location,
         })
     }
 
     ///
     pub fn add_tag(&mut self, key: String, val: String) {
-        self.properties.tags.insert(key, val);
+        self.tags.insert(key, val);
     }
 }
 
@@ -172,7 +149,7 @@ impl Identify for Node {
     fn get_id(&self) -> FeatureId {
         FeatureId {
             ftype: FeatureType::Node,
-            val: self.properties.id_num,
+            val: self.metadata.id_num,
         }
     }
 }
@@ -183,7 +160,10 @@ impl Identify for Node {
 #[derive(Clone, Debug)]
 pub struct Way {
     ///
-    pub properties: FeatureProperties,
+    pub metadata: Metadata,
+
+    ///
+    pub tags: TagMap,
 
     // FIXME max length 2000
     ///
@@ -192,14 +172,10 @@ pub struct Way {
 
 impl Way {
     ///
-    pub fn from(id_num: i64, metadata: Metadata, tags: TagMap, nodes: Vec<i64>) -> Self {
+    pub fn from(metadata: Metadata, tags: TagMap, nodes: Vec<i64>) -> Self {
         Self {
-            properties: FeatureProperties {
-                id_num,
-                metadata: Some(metadata),
-                state: FeatureState::Unmodified,
-                tags,
-            },
+            metadata: metadata,
+            tags,
             nodes,
         }
     }
@@ -211,19 +187,23 @@ impl Way {
         }
 
         Ok(Self {
-            properties: FeatureProperties {
+            metadata: Metadata {
                 id_num,
-                metadata: None,
-                state: FeatureState::Modified,
-                tags: TagMap::new(),
+                version: 0,
+                changeset: None,
+                user_id: None,
+                user_name: None,
+                timestamp: None,
+                visible: true,
             },
+            tags: TagMap::new(),
             nodes,
         })
     }
 
     ///
     pub fn add_tag(&mut self, key: String, val: String) {
-        self.properties.tags.insert(key, val);
+        self.tags.insert(key, val);
     }
 }
 
@@ -231,7 +211,7 @@ impl Identify for Way {
     fn get_id(&self) -> FeatureId {
         FeatureId {
             ftype: FeatureType::Way,
-            val: self.properties.id_num,
+            val: self.metadata.id_num,
         }
     }
 }
@@ -246,27 +226,22 @@ pub fn nodes_to_refs(nodes: &[Node]) -> Vec<i64> {
 #[derive(Clone, Debug)]
 pub struct Relation {
     ///
-    pub properties: FeatureProperties,
+    pub metadata: Metadata,
 
+    ///
+    pub tags: TagMap,
+
+    // FIXME max 32000? get max from API?
     ///
     pub members: Vec<(String, FeatureId)>,
 }
 
 impl Relation {
     /// Create a relation from
-    pub fn from(
-        id_num: i64,
-        metadata: Metadata,
-        tags: TagMap,
-        members: Vec<(String, FeatureId)>,
-    ) -> Self {
+    pub fn from(metadata: Metadata, tags: TagMap, members: Vec<(String, FeatureId)>) -> Self {
         Self {
-            properties: FeatureProperties {
-                id_num,
-                metadata: Some(metadata),
-                state: FeatureState::Unmodified,
-                tags,
-            },
+            metadata: metadata,
+            tags,
             members,
         }
     }
@@ -278,12 +253,16 @@ impl Relation {
         }
 
         Ok(Self {
-            properties: FeatureProperties {
+            metadata: Metadata {
                 id_num,
-                metadata: None,
-                state: FeatureState::Modified,
-                tags: TagMap::new(),
+                version: 0,
+                changeset: None,
+                user_id: None,
+                user_name: None,
+                timestamp: None,
+                visible: true,
             },
+            tags: TagMap::new(),
             members: feature_refs
                 .iter()
                 .map(|&feat_ref| (String::new(), feat_ref))
@@ -293,7 +272,7 @@ impl Relation {
 
     ///
     pub fn add_tag(&mut self, key: String, val: String) {
-        self.properties.tags.insert(key, val);
+        self.tags.insert(key, val);
     }
 }
 
@@ -301,7 +280,7 @@ impl Identify for Relation {
     fn get_id(&self) -> FeatureId {
         FeatureId {
             ftype: FeatureType::Relation,
-            val: self.properties.id_num,
+            val: self.metadata.id_num,
         }
     }
 }
@@ -313,17 +292,21 @@ pub fn features_to_ids<T: Identify>(features: &[T]) -> Vec<FeatureId> {
 
 // DataSet ///////////////////////////////////////
 
-///
+// TODO R* tree? Will it work with ways/rels that don't contain geometry?
+/// A set of features of any type; each type is stored in a map indexed by the
+/// feature id
 #[derive(Default)]
 pub struct DataSet {
-    ///
+    /// A map of node features indexed by node id
     pub nodes: HashMap<i64, Node>,
 
-    ///
+    /// A map of way features indexed by way id
     pub ways: HashMap<i64, Way>,
 
-    ///
+    /// A map of relation features indexed by relation id
     pub rels: HashMap<i64, Relation>,
+    // TODO get nodes from way(s)
+    // TODO get members from rel(s)
 }
 
 // Tests /////////////////////////////////////////
@@ -364,10 +347,10 @@ mod tests {
 
     #[test]
     fn existing_node() {
-        // https://overpass-turbo.eu/?q=bm9kZSgyNzU2NTEwNSk7CiguXzs-O8SNCm91dCBtZXRhOw
+        // https://www.openstreetmap.org/api/0.6/node/27565105
         let nairobi = Node::from(
-            27565105,
             Metadata {
+                id_num: 27565105,
                 version: 48,
                 timestamp: Some("2026-10-14T09:46:23Z".into()),
                 changeset: Some(190496250),
@@ -385,10 +368,9 @@ mod tests {
             ]),
             LonLat::from_ints(-1_2890006, 36_8172812),
         );
-        assert_eq!(nairobi.properties.id_num, 27565105);
-        assert_eq!(nairobi.properties.state, FeatureState::Unmodified);
-        assert_eq!(nairobi.properties.tags["name"], String::from("Nairobi"));
-        assert_eq!(nairobi.properties.tags["place"], String::from("city"));
-        assert_eq!(nairobi.properties.tags["wikidata"], String::from("Q3870"));
+        assert_eq!(nairobi.metadata.id_num, 27565105);
+        assert_eq!(nairobi.tags["name"], String::from("Nairobi"));
+        assert_eq!(nairobi.tags["place"], String::from("city"));
+        assert_eq!(nairobi.tags["wikidata"], String::from("Q3870"));
     }
 }
