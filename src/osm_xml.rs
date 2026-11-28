@@ -1,10 +1,8 @@
 use crate::error::Error::{self, XmlParseError};
 use crate::features::*;
 
-use std::fs::File;
-use std::io::BufReader;
+use std::io::{self, Read, Write};
 use std::str::FromStr;
-use xml::attribute::OwnedAttribute;
 use xml::reader::{EventReader, XmlEvent::*};
 
 // OSM XML element names
@@ -19,7 +17,13 @@ const ELEM_WAYNODE: &str = "nd";
 const ELEM_MEMBER: &str = "member";
 const ELEM_TAG: &str = "tag";
 
-// TODO
+// TODO diff
+const _ELEM_DIFF: &str = "osmChange";
+const _ELEM_CREATE: &str = "create";
+const _ELEM_MODIFY: &str = "modify";
+const _ELEM_DELETE: &str = "delete";
+
+// TODO changesets
 const _ELEM_CHANGESET: &str = "changeset";
 const _ELEM_DISCUSSION: &str = "discussion";
 const _ELEM_COMMENT: &str = "comment";
@@ -49,7 +53,7 @@ const ATTR_ROLE: &str = "role";
 const ATTR_KEY: &str = "k";
 const ATTR_VAL: &str = "v";
 
-// TODO
+// TODO changesets
 const _ATTR_COMMENT_TIME: &str = "date";
 
 // TODO API
@@ -60,10 +64,8 @@ const _ATTR_API_MAX_ELEM: &str = "maximum_elements";
 /// Read a file in [OSM XML](https://wiki.openstreetmap.org/wiki/OSM_XML)
 /// format and return a boxed [DataSet] built from the file contents, or an
 /// [XmlParseError] if parsing fails.
-pub fn read_features(file: &File) -> Result<Box<DataSet>, Error> {
-    // FIXME needs to read both files and raw data from http queries
-    let file = BufReader::new(file);
-    let reader = EventReader::new(file);
+pub fn read_features<R: Read>(read: &mut io::BufReader<R>) -> Result<Box<DataSet>, Error> {
+    let reader = EventReader::new(read);
 
     let mut stack = Vec::new();
     let mut data = Box::from(DataSet::default());
@@ -75,7 +77,11 @@ pub fn read_features(file: &File) -> Result<Box<DataSet>, Error> {
                 name, attributes, ..
             }) => {
                 // eprintln!("{:spaces$}{name}", "", spaces = stack.len());
-                let attributes = attrs_to_map(attributes);
+                let mut attr_map = TagMap::new();
+                for attr in attributes {
+                    attr_map.insert(attr.name.local_name, attr.value);
+                }
+
                 if name.local_name.as_str() == ELEM_OSM {
                     if stack.is_empty() {
                         stack.push(ELEM_OSM);
@@ -85,7 +91,7 @@ pub fn read_features(file: &File) -> Result<Box<DataSet>, Error> {
                             ELEM_OSM
                         )));
                     }
-                    let Some(version) = attributes.get(ATTR_VER) else {
+                    let Some(version) = attr_map.get(ATTR_VER) else {
                         return Err(XmlParseError(format!(
                             "<{}> missing attribute {}",
                             ELEM_OSM, ATTR_VER
@@ -108,9 +114,9 @@ pub fn read_features(file: &File) -> Result<Box<DataSet>, Error> {
                             )));
                         }
                         let n = {
-                            let metadata = get_metadata(&attributes)?;
-                            let lon = parse_option::<f64>(&attributes.get(ATTR_LON))?;
-                            let lat = parse_option::<f64>(&attributes.get(ATTR_LAT))?;
+                            let metadata = get_metadata(&attr_map)?;
+                            let lon = parse_option::<f64>(&attr_map.get(ATTR_LON))?;
+                            let lat = parse_option::<f64>(&attr_map.get(ATTR_LAT))?;
                             Node::from(metadata, TagMap::new(), LonLat::from_floats(lon, lat))
                         };
                         editing = Some(n.get_id());
@@ -125,7 +131,7 @@ pub fn read_features(file: &File) -> Result<Box<DataSet>, Error> {
                             )));
                         }
                         let w = {
-                            let metadata = get_metadata(&attributes)?;
+                            let metadata = get_metadata(&attr_map)?;
                             Way::from(metadata, TagMap::new(), Vec::new())
                         };
                         editing = Some(w.get_id());
@@ -140,7 +146,7 @@ pub fn read_features(file: &File) -> Result<Box<DataSet>, Error> {
                             )));
                         }
                         let r = {
-                            let metadata = get_metadata(&attributes)?;
+                            let metadata = get_metadata(&attr_map)?;
                             Relation::from(metadata, TagMap::new(), Vec::new())
                         };
                         editing = Some(r.get_id());
@@ -168,7 +174,7 @@ pub fn read_features(file: &File) -> Result<Box<DataSet>, Error> {
                                 ELEM_WAYNODE, ELEM_WAY
                             )));
                         };
-                        way.nodes.push(get_node_ref(&attributes)?);
+                        way.nodes.push(get_node_ref(&attr_map)?);
                     }
                     ELEM_MEMBER => {
                         // FIXME unwrap
@@ -191,7 +197,7 @@ pub fn read_features(file: &File) -> Result<Box<DataSet>, Error> {
                                 ELEM_MEMBER, ELEM_RELATION
                             )));
                         };
-                        rel.members.push(get_member(&attributes)?);
+                        rel.members.push(get_member(&attr_map)?);
                     }
                     ELEM_TAG => {
                         // FIXME unwrap
@@ -202,7 +208,7 @@ pub fn read_features(file: &File) -> Result<Box<DataSet>, Error> {
                                 ELEM_TAG
                             )));
                         };
-                        add_tag(&feature_id, &attributes, stack_top, &mut data)?;
+                        add_tag(&feature_id, &attr_map, stack_top, &mut data)?;
                     }
                     ELEM_BOUNDS | ELEM_NOTE | ELEM_META => {}
                     _ => {
@@ -312,7 +318,7 @@ fn add_tag(
     feature_id: &FeatureId,
     attrs: &TagMap,
     stack_top: &str,
-    data: &mut Box<DataSet>,
+    data: &mut DataSet,
 ) -> Result<(), Error> {
     let Some(key) = attrs.get(ATTR_KEY) else {
         return Err(XmlParseError(format!(
@@ -380,14 +386,6 @@ fn add_tag(
     Ok(())
 }
 
-fn attrs_to_map(attrs: Vec<OwnedAttribute>) -> TagMap {
-    let mut attr_map = TagMap::new();
-    for attr in attrs {
-        attr_map.insert(attr.name.local_name, attr.value);
-    }
-    attr_map
-}
-
 fn parse_option<T: FromStr>(opt: &Option<&String>) -> Result<T, Error> {
     match opt {
         Some(str) => match str.parse::<T>() {
@@ -398,19 +396,191 @@ fn parse_option<T: FromStr>(opt: &Option<&String>) -> Result<T, Error> {
     }
 }
 
+//
+
+// FIXME should this borrow the data as mut just to prevent mutation while writing?
+/// Creates a complete XML document from the features in `dataset` and sends it to `out`.
+pub fn write_xml(dataset: &DataSet, out: &mut dyn Write) -> Result<(), io::Error> {
+    let mut out = io::BufWriter::new(out);
+    out.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n".as_bytes())?;
+    out.write(format!("<{}>\n", ELEM_OSM).as_bytes())?;
+    // TODO file metadata
+
+    for n in dataset.nodes.values() {
+        n.write_xml(&mut out)?;
+    }
+    for w in dataset.ways.values() {
+        w.write_xml(&mut out)?;
+    }
+    for r in dataset.rels.values() {
+        r.write_xml(&mut out)?;
+    }
+    out.write(format!("</{}>", ELEM_OSM).as_bytes())?;
+    Ok(())
+}
+
+fn attr_to_string(key: &str, val: &String) -> String {
+    format!(" {}=\"{}\"", key, val)
+}
+
+fn metadata_attrs(metadata: &Metadata) -> String {
+    let mut attrs = attr_to_string(ATTR_ID, &metadata.id_num.to_string());
+    attrs += attr_to_string(ATTR_VER, &metadata.version.to_string()).as_str();
+    match &metadata.changeset {
+        Some(val) => {
+            attrs += attr_to_string(ATTR_CHANGE, &val.to_string()).as_str();
+        }
+        None => {}
+    }
+    match &metadata.timestamp {
+        Some(val) => {
+            attrs += attr_to_string(ATTR_TIME, &val.to_string()).as_str();
+        }
+        None => {}
+    }
+    match &metadata.user_id {
+        Some(val) => {
+            attrs += attr_to_string(ATTR_USERID, &val.to_string()).as_str();
+        }
+        None => {}
+    }
+    match &metadata.user_name {
+        Some(val) => {
+            attrs += attr_to_string(ATTR_USERNAME, &val.to_string()).as_str();
+        }
+        None => {}
+    }
+    attrs
+}
+
+trait WriteXml {
+    fn write_xml(&self, out: &mut dyn Write) -> Result<(), io::Error>;
+}
+
+impl WriteXml for Node {
+    fn write_xml(&self, mut out: &mut dyn Write) -> Result<(), io::Error> {
+        let mut attrs = metadata_attrs(&self.metadata);
+        let lon = (self.location.longitude as f64) / 1e7;
+        let lat = (self.location.latitude as f64) / 1e7;
+        attrs += attr_to_string(ATTR_LON, &lon.to_string()).as_str();
+        attrs += attr_to_string(ATTR_LAT, &lat.to_string()).as_str();
+        if self.tags.is_empty() {
+            out.write(format!("<{}{}/>\n", ELEM_NODE, attrs).as_bytes())?;
+            return Ok(());
+        }
+
+        out.write(format!("<{}{}>\n", ELEM_NODE, attrs).as_bytes())?;
+        for tag in &self.tags {
+            tag.write_xml(&mut out)?;
+        }
+        out.write(format!("</{}>\n", ELEM_NODE).as_bytes())?;
+        Ok(())
+    }
+}
+
+impl WriteXml for Way {
+    fn write_xml(&self, mut out: &mut dyn Write) -> Result<(), io::Error> {
+        let attrs = metadata_attrs(&self.metadata);
+        out.write(format!("<{}{}>\n", ELEM_WAY, attrs).as_bytes())?;
+        for node_ref in &self.nodes {
+            node_ref.write_xml(&mut out)?;
+        }
+        for tag in &self.tags {
+            tag.write_xml(&mut out)?;
+        }
+        out.write(format!("</{}>\n", ELEM_WAY).as_bytes())?;
+        Ok(())
+    }
+}
+
+impl WriteXml for Relation {
+    fn write_xml(&self, mut out: &mut dyn Write) -> Result<(), io::Error> {
+        let attrs = metadata_attrs(&self.metadata);
+        out.write(format!("<{}{}>\n", ELEM_RELATION, attrs).as_bytes())?;
+        for member in &self.members {
+            member.write_xml(&mut out)?;
+        }
+        for tag in &self.tags {
+            tag.write_xml(&mut out)?;
+        }
+        out.write(format!("</{}>\n", ELEM_RELATION).as_bytes())?;
+        Ok(())
+    }
+}
+
+// Way nodes
+impl WriteXml for i64 {
+    fn write_xml(&self, out: &mut dyn Write) -> Result<(), io::Error> {
+        out.write(
+            format!(
+                " <{}{}/>\n",
+                ELEM_WAYNODE,
+                attr_to_string(&ATTR_REF, &self.to_string())
+            )
+            .as_bytes(),
+        )?;
+        Ok(())
+    }
+}
+
+// Relation members
+impl WriteXml for (String, FeatureId) {
+    fn write_xml(&self, out: &mut dyn Write) -> Result<(), io::Error> {
+        let type_str = if self.1.is_node() {
+            ELEM_NODE
+        } else if self.1.is_way() {
+            ELEM_WAY
+        } else if self.1.is_relation() {
+            ELEM_NODE
+        } else {
+            panic!()
+        };
+        out.write(
+            format!(
+                " <{}{}{}{}/>\n",
+                ELEM_MEMBER,
+                attr_to_string(&ATTR_TYPE, &type_str.to_string()),
+                attr_to_string(&ATTR_REF, &self.1.value().to_string()),
+                attr_to_string(&ATTR_ROLE, &self.0.to_string()),
+            )
+            .as_bytes(),
+        )?;
+        Ok(())
+    }
+}
+
+// Tags
+impl WriteXml for (&String, &String) {
+    fn write_xml(&self, out: &mut dyn Write) -> Result<(), io::Error> {
+        out.write(
+            format!(
+                " <{}{}{}/>\n",
+                ELEM_TAG,
+                attr_to_string(&ATTR_KEY, self.0),
+                attr_to_string(&ATTR_VAL, self.1),
+            )
+            .as_bytes(),
+        )?;
+        Ok(())
+    }
+}
+
+//
+
 #[cfg(test)]
 mod tests {
     use crate::osm_xml;
-    use std::fs::File;
+    use std::fs::{File, OpenOptions};
+    use std::io::BufReader;
 
     #[test]
-    fn load_xml() {
+    fn read_xml_file() {
         // https://www.openstreetmap.org/api/0.6/relation/186579
-        let file = "test-data/pdx.osm";
-        let Ok(file) = File::open(file) else {
+        let Ok(in_file) = File::open("test-data/pdx.osm") else {
             panic!("file not found");
         };
-        let data = match osm_xml::read_features(&file) {
+        let mut reader = BufReader::new(in_file);
+        let data = match osm_xml::read_features(&mut reader) {
             Ok(data) => data,
             Err(e) => {
                 eprintln!("{e}");
@@ -420,6 +590,40 @@ mod tests {
         assert!(data.nodes.len() == 2528);
         assert!(data.ways.len() == 231);
         assert!(data.rels.len() == 1);
-        assert!(data.rels[&186579].members.len() == 232);
+
+        let rel = &data.rels[&186579];
+        assert!(rel.members.len() == 232);
+        assert!(rel.tags.len() == 22);
+    }
+
+    #[test]
+    fn write_xml_file() {
+        let Ok(in_file) = File::open("test-data/pdx.osm") else {
+            panic!("file not found");
+        };
+        let mut reader = BufReader::new(in_file);
+        let data = match osm_xml::read_features(&mut reader) {
+            Ok(data) => data,
+            Err(e) => {
+                eprintln!("{e}");
+                panic!("parse failure");
+            }
+        };
+
+        let out_file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open("out.osm");
+        let Ok(mut out_file) = out_file else {
+            panic!("failed to open file");
+        };
+        match osm_xml::write_xml(&data, &mut out_file) {
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("{e}");
+                panic!("write failure");
+            }
+        };
     }
 }
