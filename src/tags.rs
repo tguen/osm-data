@@ -1,0 +1,204 @@
+use crate::error::Error::TagTooLong;
+
+use std::collections::HashMap;
+use std::collections::hash_map;
+use std::fmt;
+use std::hash::Hash;
+use std::ops;
+use std::str;
+
+//
+
+/// The maximum number of characters (UTF-8 code points) that a string may
+/// contain, as defined by the OpenStreetMap API.
+pub const STRING_MAX_LENGTH: usize = 255;
+
+/// A string with a maximum length of [STRING_MAX_LENGTH] characters. Used
+/// for tag keys and values, and relation member roles.
+#[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
+pub struct OsmString(String);
+
+impl OsmString {
+    pub fn new() -> Self {
+        Self(String::new())
+    }
+
+    /// Creates a TagString object containing the string passed as argument.
+    /// Panics if str contains more than [STRING_MAX_LENGTH] chars
+    pub fn assert_from(str: &str) -> Self {
+        assert!(str.chars().count() <= STRING_MAX_LENGTH);
+        Self(str.into())
+    }
+}
+
+impl str::FromStr for OsmString {
+    type Err = crate::error::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s.to_string())
+    }
+}
+
+impl TryFrom<String> for OsmString {
+    type Error = crate::error::Error;
+
+    fn try_from(str: String) -> Result<Self, Self::Error> {
+        if str.chars().count() > STRING_MAX_LENGTH {
+            return Err(TagTooLong);
+        }
+        Ok(OsmString(str))
+    }
+}
+
+impl From<OsmString> for String {
+    fn from(value: OsmString) -> Self {
+        value.0
+    }
+}
+
+impl<'a> From<&'a OsmString> for &'a String {
+    fn from(value: &'a OsmString) -> Self {
+        &value.0
+    }
+}
+
+impl fmt::Display for OsmString {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+//
+
+/// A set of OSM tags, i.e. key-value pairs. Each key on a feature is a unique
+/// string with a corresponding value string (which semantically may contain
+/// multiple values, usually separated by semicolons).
+#[derive(Clone, Debug, Default)]
+pub struct TagMap(HashMap<OsmString, OsmString>);
+
+impl TagMap {
+    ///
+    pub fn new() -> Self {
+        Self(HashMap::new())
+    }
+
+    ///
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self(HashMap::with_capacity(capacity))
+    }
+
+    ///
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    ///
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    ///
+    pub fn has_key(&self, key: &OsmString) -> bool {
+        self.0.contains_key(key)
+    }
+
+    ///
+    pub fn has_tag(&self, key: &OsmString, value: &OsmString) -> bool {
+        let Some(v) = self.0.get(key) else {
+            return false;
+        };
+        v == value
+    }
+
+    ///
+    pub fn get_value(&self, key: &OsmString) -> Option<&OsmString> {
+        self.0.get(key)
+    }
+
+    ///
+    pub fn insert(&mut self, key: OsmString, value: OsmString) -> Option<OsmString> {
+        self.0.insert(key, value)
+    }
+
+    ///
+    pub fn remove(&mut self, key: &OsmString) -> Option<OsmString> {
+        self.0.remove(key)
+    }
+}
+
+//
+
+impl ops::Index<&OsmString> for TagMap {
+    type Output = OsmString;
+
+    fn index(&self, index: &OsmString) -> &Self::Output {
+        &self.0[index]
+    }
+}
+
+impl ops::Index<&String> for TagMap {
+    type Output = OsmString;
+
+    fn index(&self, index: &String) -> &Self::Output {
+        &self.0[&OsmString::assert_from(index)]
+    }
+}
+
+impl ops::Index<&str> for TagMap {
+    type Output = OsmString;
+
+    fn index(&self, index: &str) -> &Self::Output {
+        &self.0[&OsmString::assert_from(index)]
+    }
+}
+
+//
+
+impl ops::IndexMut<&OsmString> for TagMap {
+    fn index_mut(&mut self, index: &OsmString) -> &mut Self::Output {
+        self.0.get_mut(index).unwrap()
+    }
+}
+
+impl ops::IndexMut<&String> for TagMap {
+    fn index_mut(&mut self, index: &String) -> &mut Self::Output {
+        self.0.get_mut(&OsmString::assert_from(index)).unwrap()
+    }
+}
+
+impl ops::IndexMut<&str> for TagMap {
+    fn index_mut(&mut self, index: &str) -> &mut Self::Output {
+        self.0.get_mut(&OsmString::assert_from(index)).unwrap()
+    }
+}
+
+//
+
+impl IntoIterator for TagMap {
+    type Item = (OsmString, OsmString);
+    type IntoIter = hash_map::IntoIter<OsmString, OsmString>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a TagMap {
+    type Item = (&'a OsmString, &'a OsmString);
+    type IntoIter = hash_map::Iter<'a, OsmString, OsmString>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+//
+
+/// Indicates that the object contains a TagMap.
+pub trait Tagged {
+    ///
+    fn get_tags(&self) -> &TagMap;
+
+    ///
+    fn get_tags_mut(&mut self) -> &mut TagMap;
+}

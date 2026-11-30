@@ -1,4 +1,5 @@
 use crate::error::Error::{self, NonNegativeIdNum};
+use crate::tags::*;
 
 use std::any::TypeId;
 use std::collections::HashMap;
@@ -32,12 +33,6 @@ impl LonLat {
     }
 }
 
-// FIXME make TagString w max 255 chars
-/// A set of OSM tags; key-value pairs; each key on a feature is a unique
-/// string with a corresponding value string (which semantically may contain
-/// multiple values, usually separated by semicolons)
-pub type TagMap = HashMap<String, String>;
-
 ///
 pub trait Identify {
     /// Get a FeatureId that uniquely identifies a feature
@@ -55,9 +50,9 @@ pub struct FeatureId {
 }
 
 impl FeatureId {
-    pub fn from<T: 'static>(val: i64) -> Self
+    pub fn from<T>(val: i64) -> Self
     where
-        T: Identify,
+        T: 'static + Identify,
     {
         let type_id = TypeId::of::<T>();
         Self { type_id, val }
@@ -152,7 +147,7 @@ impl Node {
     }
 
     ///
-    pub fn add_tag(&mut self, key: String, val: String) {
+    pub fn add_tag(&mut self, key: OsmString, val: OsmString) {
         self.tags.insert(key, val);
     }
 }
@@ -160,6 +155,16 @@ impl Node {
 impl Identify for Node {
     fn get_id(&self) -> FeatureId {
         FeatureId::from::<Self>(self.metadata.id_num)
+    }
+}
+
+impl Tagged for Node {
+    fn get_tags(&self) -> &TagMap {
+        &self.tags
+    }
+
+    fn get_tags_mut(&mut self) -> &mut TagMap {
+        &mut self.tags
     }
 }
 
@@ -211,7 +216,7 @@ impl Way {
     }
 
     ///
-    pub fn add_tag(&mut self, key: String, val: String) {
+    pub fn add_tag(&mut self, key: OsmString, val: OsmString) {
         self.tags.insert(key, val);
     }
 }
@@ -219,6 +224,16 @@ impl Way {
 impl Identify for Way {
     fn get_id(&self) -> FeatureId {
         FeatureId::from::<Self>(self.metadata.id_num)
+    }
+}
+
+impl Tagged for Way {
+    fn get_tags(&self) -> &TagMap {
+        &self.tags
+    }
+
+    fn get_tags_mut(&mut self) -> &mut TagMap {
+        &mut self.tags
     }
 }
 
@@ -239,12 +254,12 @@ pub struct Relation {
 
     // FIXME max 32000? get max from API?
     ///
-    pub members: Vec<(String, FeatureId)>,
+    pub members: Vec<(OsmString, FeatureId)>,
 }
 
 impl Relation {
     /// Create a relation from
-    pub fn from(metadata: Metadata, tags: TagMap, members: Vec<(String, FeatureId)>) -> Self {
+    pub fn from(metadata: Metadata, tags: TagMap, members: Vec<(OsmString, FeatureId)>) -> Self {
         Self {
             metadata,
             tags,
@@ -271,13 +286,13 @@ impl Relation {
             tags: TagMap::new(),
             members: feature_refs
                 .iter()
-                .map(|&feat_ref| (String::new(), feat_ref))
+                .map(|&feat_ref| (OsmString::new(), feat_ref))
                 .collect(),
         })
     }
 
     ///
-    pub fn add_tag(&mut self, key: String, val: String) {
+    pub fn add_tag(&mut self, key: OsmString, val: OsmString) {
         self.tags.insert(key, val);
     }
 }
@@ -285,6 +300,16 @@ impl Relation {
 impl Identify for Relation {
     fn get_id(&self) -> FeatureId {
         FeatureId::from::<Self>(self.metadata.id_num)
+    }
+}
+
+impl Tagged for Relation {
+    fn get_tags(&self) -> &TagMap {
+        &self.tags
+    }
+
+    fn get_tags_mut(&mut self) -> &mut TagMap {
+        &mut self.tags
     }
 }
 
@@ -308,7 +333,7 @@ pub struct DataSet {
 
     /// A map of relation features indexed by relation id
     pub rels: HashMap<i64, Relation>,
-
+    //
     // TODO get nodes from way(s)
     // TODO get members from rel(s)
 }
@@ -322,7 +347,8 @@ mod tests {
     fn tags_from_pairs(list: &[(&str, &str)]) -> TagMap {
         let mut tags = TagMap::with_capacity(list.len());
         for (key, val) in list {
-            tags.insert(String::from(*key), String::from(*val));
+            let (key, val) = (OsmString::assert_from(*key), OsmString::assert_from(*val));
+            tags.insert(key, val);
         }
         tags
     }
@@ -373,8 +399,8 @@ mod tests {
             LonLat::from_ints(-1_2890006, 36_8172812),
         );
         assert_eq!(nairobi.metadata.id_num, 27565105);
-        assert_eq!(nairobi.tags["name"], String::from("Nairobi"));
-        assert_eq!(nairobi.tags["place"], String::from("city"));
-        assert_eq!(nairobi.tags["wikidata"], String::from("Q3870"));
+        assert_eq!(nairobi.tags["name"], OsmString::assert_from("Nairobi"));
+        assert_eq!(nairobi.tags["place"], OsmString::assert_from("city"));
+        assert_eq!(nairobi.tags["wikidata"], OsmString::assert_from("Q3870"));
     }
 }
