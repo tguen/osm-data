@@ -1,6 +1,6 @@
 use crate::error::Error::{self, XmlParseError};
-use crate::tags::*;
 use crate::features::*;
+use crate::tags::*;
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -88,7 +88,10 @@ pub fn read_features_to_rc<R: Read>(read: &mut io::BufReader<R>) -> Result<Rc<Da
 /// [XmlParseError] if parsing fails. It is strongly recommended to pass a
 /// dataset allocated on the heap for the `data` parameter.
 /// Consider using [read_features_to_box] or [read_features_to_rc] instead.
-pub fn read_features<R: Read>(mut data: &mut DataSet, read: &mut io::BufReader<R>) -> Result<(), Error> {
+pub fn read_features<R: Read>(
+    data: &mut DataSet,
+    read: &mut io::BufReader<R>,
+) -> Result<(), Error> {
     let reader = EventReader::new(read);
 
     let mut stack = Vec::new();
@@ -231,7 +234,7 @@ pub fn read_features<R: Read>(mut data: &mut DataSet, read: &mut io::BufReader<R
                                 ELEM_TAG
                             )));
                         };
-                        add_tag(&feature_id, &attr_map, stack_top, &mut data)?;
+                        add_tag(&feature_id, &attr_map, stack_top, data)?;
                     }
                     ELEM_BOUNDS | ELEM_NOTE | ELEM_META => {}
                     _ => {
@@ -257,7 +260,8 @@ pub fn read_features<R: Read>(mut data: &mut DataSet, read: &mut io::BufReader<R
                 // eprintln!("{:spaces$}/{name}", "", spaces = stack.len());
             }
             Ok(Characters { .. }) => {
-                eprintln!("{:spaces$}=characters TODO", "", spaces = stack.len());
+                // FIXME
+                eprintln!("{:spaces$}characters TODO", "", spaces = stack.len());
             }
             Err(e) => {
                 eprintln!("Error: {e}");
@@ -426,20 +430,20 @@ fn parse_option<T: FromStr>(opt: &Option<&String>) -> Result<T, Error> {
 /// Creates a complete XML document from the features in `dataset` and sends it to `out`.
 pub fn write_xml(dataset: &DataSet, out: &mut dyn Write) -> Result<(), io::Error> {
     let mut out = io::BufWriter::new(out);
-    out.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n".as_bytes())?;
-    out.write(format!("<{}>\n", ELEM_OSM).as_bytes())?;
+    out.write_all("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n".as_bytes())?;
+    out.write_all(format!("<{}>\n", ELEM_OSM).as_bytes())?;
     // TODO file metadata
 
     for n in dataset.nodes.values() {
-        n.write_xml(&mut out)?;
+        write_node(n, &mut out)?;
     }
     for w in dataset.ways.values() {
-        w.write_xml(&mut out)?;
+        write_way(w, &mut out)?;
     }
     for r in dataset.rels.values() {
-        r.write_xml(&mut out)?;
+        write_relation(r, &mut out)?;
     }
-    out.write(format!("</{}>", ELEM_OSM).as_bytes())?;
+    out.write_all(format!("</{}>", ELEM_OSM).as_bytes())?;
     Ok(())
 }
 
@@ -450,143 +454,116 @@ fn attr_to_string(key: &str, val: &String) -> String {
 fn metadata_attrs(metadata: &Metadata) -> String {
     let mut attrs = attr_to_string(ATTR_ID, &metadata.id_num.to_string());
     attrs += attr_to_string(ATTR_VER, &metadata.version.to_string()).as_str();
-    match &metadata.changeset {
-        Some(val) => {
-            attrs += attr_to_string(ATTR_CHANGE, &val.to_string()).as_str();
-        }
-        None => {}
+    if let Some(val) = &metadata.changeset {
+        attrs += attr_to_string(ATTR_CHANGE, &val.to_string()).as_str();
     }
-    match &metadata.timestamp {
-        Some(val) => {
-            attrs += attr_to_string(ATTR_TIME, &val.to_string()).as_str();
-        }
-        None => {}
+    if let Some(val) = &metadata.timestamp {
+        attrs += attr_to_string(ATTR_TIME, &val.to_string()).as_str();
     }
-    match &metadata.user_id {
-        Some(val) => {
-            attrs += attr_to_string(ATTR_USERID, &val.to_string()).as_str();
-        }
-        None => {}
+    if let Some(val) = &metadata.user_id {
+        attrs += attr_to_string(ATTR_USERID, &val.to_string()).as_str();
     }
-    match &metadata.user_name {
-        Some(val) => {
-            attrs += attr_to_string(ATTR_USERNAME, &val.to_string()).as_str();
-        }
-        None => {}
+    if let Some(val) = &metadata.user_name {
+        attrs += attr_to_string(ATTR_USERNAME, &val.to_string()).as_str();
     }
     attrs
 }
 
-trait WriteXml {
-    fn write_xml(&self, out: &mut dyn Write) -> Result<(), io::Error>;
+fn write_node(node: &Node, mut out: &mut dyn Write) -> Result<(), io::Error> {
+    let mut attrs = metadata_attrs(&node.metadata);
+    let lon = (node.location.longitude as f64) / 1e7;
+    let lat = (node.location.latitude as f64) / 1e7;
+    attrs += attr_to_string(ATTR_LON, &lon.to_string()).as_str();
+    attrs += attr_to_string(ATTR_LAT, &lat.to_string()).as_str();
+    if node.tags.is_empty() {
+        out.write_all(format!("<{}{}/>\n", ELEM_NODE, attrs).as_bytes())?;
+        return Ok(());
+    }
+
+    out.write_all(format!("<{}{}>\n", ELEM_NODE, attrs).as_bytes())?;
+    for (key, val) in &node.tags {
+        write_tag(key, val, &mut out)?;
+    }
+    out.write_all(format!("</{}>\n", ELEM_NODE).as_bytes())?;
+    Ok(())
 }
 
-impl WriteXml for Node {
-    fn write_xml(&self, mut out: &mut dyn Write) -> Result<(), io::Error> {
-        let mut attrs = metadata_attrs(&self.metadata);
-        let lon = (self.location.longitude as f64) / 1e7;
-        let lat = (self.location.latitude as f64) / 1e7;
-        attrs += attr_to_string(ATTR_LON, &lon.to_string()).as_str();
-        attrs += attr_to_string(ATTR_LAT, &lat.to_string()).as_str();
-        if self.tags.is_empty() {
-            out.write(format!("<{}{}/>\n", ELEM_NODE, attrs).as_bytes())?;
-            return Ok(());
-        }
-
-        out.write(format!("<{}{}>\n", ELEM_NODE, attrs).as_bytes())?;
-        for tag in &self.tags {
-            tag.write_xml(&mut out)?;
-        }
-        out.write(format!("</{}>\n", ELEM_NODE).as_bytes())?;
-        Ok(())
+fn write_way(way: &Way, mut out: &mut dyn Write) -> Result<(), io::Error> {
+    let attrs = metadata_attrs(&way.metadata);
+    out.write_all(format!("<{}{}>\n", ELEM_WAY, attrs).as_bytes())?;
+    for node_ref in &way.nodes {
+        write_way_node(node_ref, &mut out)?;
     }
+    for (key, val) in &way.tags {
+        write_tag(key, val, &mut out)?;
+    }
+    out.write_all(format!("</{}>\n", ELEM_WAY).as_bytes())?;
+    Ok(())
 }
 
-impl WriteXml for Way {
-    fn write_xml(&self, mut out: &mut dyn Write) -> Result<(), io::Error> {
-        let attrs = metadata_attrs(&self.metadata);
-        out.write(format!("<{}{}>\n", ELEM_WAY, attrs).as_bytes())?;
-        for node_ref in &self.nodes {
-            node_ref.write_xml(&mut out)?;
-        }
-        for tag in &self.tags {
-            tag.write_xml(&mut out)?;
-        }
-        out.write(format!("</{}>\n", ELEM_WAY).as_bytes())?;
-        Ok(())
+fn write_relation(rel: &Relation, mut out: &mut dyn Write) -> Result<(), io::Error> {
+    let attrs = metadata_attrs(&rel.metadata);
+    out.write_all(format!("<{}{}>\n", ELEM_RELATION, attrs).as_bytes())?;
+    for (role, feat_id) in &rel.members {
+        write_rel_member(role, feat_id, out)?;
     }
+    for (key, val) in &rel.tags {
+        write_tag(key, val, &mut out)?;
+    }
+    out.write_all(format!("</{}>\n", ELEM_RELATION).as_bytes())?;
+    Ok(())
 }
 
-impl WriteXml for Relation {
-    fn write_xml(&self, mut out: &mut dyn Write) -> Result<(), io::Error> {
-        let attrs = metadata_attrs(&self.metadata);
-        out.write(format!("<{}{}>\n", ELEM_RELATION, attrs).as_bytes())?;
-        for (role, feat_id) in &self.members {
-            (role, feat_id).write_xml(&mut out)?;
-        }
-        for tag in &self.tags {
-            tag.write_xml(&mut out)?;
-        }
-        out.write(format!("</{}>\n", ELEM_RELATION).as_bytes())?;
-        Ok(())
-    }
+fn write_way_node(id_num: &i64, out: &mut dyn Write) -> Result<(), io::Error> {
+    out.write_all(
+        format!(
+            " <{}{}/>\n",
+            ELEM_WAYNODE,
+            attr_to_string(ATTR_REF, &id_num.to_string())
+        )
+        .as_bytes(),
+    )?;
+    Ok(())
 }
 
-// Way nodes
-impl WriteXml for i64 {
-    fn write_xml(&self, out: &mut dyn Write) -> Result<(), io::Error> {
-        out.write(
-            format!(
-                " <{}{}/>\n",
-                ELEM_WAYNODE,
-                attr_to_string(&ATTR_REF, &self.to_string())
-            )
-            .as_bytes(),
-        )?;
-        Ok(())
-    }
+fn write_rel_member(
+    role: &OsmString,
+    feat_id: &FeatureId,
+    out: &mut dyn Write,
+) -> Result<(), io::Error> {
+    let type_str = if feat_id.is_node() {
+        ELEM_NODE
+    } else if feat_id.is_way() {
+        ELEM_WAY
+    } else if feat_id.is_relation() {
+        ELEM_NODE
+    } else {
+        panic!()
+    };
+    out.write_all(
+        format!(
+            " <{}{}{}{}/>\n",
+            ELEM_MEMBER,
+            attr_to_string(ATTR_TYPE, &type_str.to_string()),
+            attr_to_string(ATTR_REF, &feat_id.value().to_string()),
+            attr_to_string(ATTR_ROLE, role.into()),
+        )
+        .as_bytes(),
+    )?;
+    Ok(())
 }
 
-// Relation members
-impl WriteXml for (&OsmString, &FeatureId) {
-    fn write_xml(&self, out: &mut dyn Write) -> Result<(), io::Error> {
-        let type_str = if self.1.is_node() {
-            ELEM_NODE
-        } else if self.1.is_way() {
-            ELEM_WAY
-        } else if self.1.is_relation() {
-            ELEM_NODE
-        } else {
-            panic!()
-        };
-        out.write(
-            format!(
-                " <{}{}{}{}/>\n",
-                ELEM_MEMBER,
-                attr_to_string(&ATTR_TYPE, &type_str.to_string()),
-                attr_to_string(&ATTR_REF, &self.1.value().to_string()),
-                attr_to_string(&ATTR_ROLE, self.0.into()),
-            )
-            .as_bytes(),
-        )?;
-        Ok(())
-    }
-}
-
-// Tags
-impl WriteXml for (&OsmString, &OsmString) {
-    fn write_xml(&self, out: &mut dyn Write) -> Result<(), io::Error> {
-        out.write(
-            format!(
-                " <{}{}{}/>\n",
-                ELEM_TAG,
-                attr_to_string(&ATTR_KEY, self.0.into()),
-                attr_to_string(&ATTR_VAL, self.1.into()),
-            )
-            .as_bytes(),
-        )?;
-        Ok(())
-    }
+fn write_tag(key: &OsmString, val: &OsmString, out: &mut dyn Write) -> Result<(), io::Error> {
+    out.write_all(
+        format!(
+            " <{}{}{}/>\n",
+            ELEM_TAG,
+            attr_to_string(ATTR_KEY, key.into()),
+            attr_to_string(ATTR_VAL, val.into()),
+        )
+        .as_bytes(),
+    )?;
+    Ok(())
 }
 
 //
