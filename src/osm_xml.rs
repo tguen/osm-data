@@ -94,11 +94,10 @@ pub fn read_features<R: Read>(
     data: &mut DataSet,
     read: &mut io::BufReader<R>,
 ) -> Result<(), Error> {
-    let reader = EventReader::new(read);
-
     let mut stack = Vec::new();
     let mut editing: Option<FeatureId> = None;
 
+    let reader = EventReader::new(read);
     for e in reader {
         match e {
             Ok(StartElement {
@@ -109,144 +108,15 @@ pub fn read_features<R: Read>(
                 for attr in attributes {
                     attr_map.insert(attr.name.local_name, attr.value);
                 }
-
-                if name.local_name.as_str() == ELEM_OSM {
-                    if stack.is_empty() {
-                        stack.push(ELEM_OSM);
-                    } else {
-                        return Err(XmlParseError(format!(
-                            "unexpected element <{0}> inside <{0}>",
-                            ELEM_OSM
-                        )));
-                    }
-                    let Some(version) = attr_map.get(ATTR_VER) else {
-                        return Err(XmlParseError(format!(
-                            "<{}> missing attribute {}",
-                            ELEM_OSM, ATTR_VER
-                        )));
-                    };
-                    if version.trim() != "0.6" {
-                        return Err(XmlParseError(format!(
-                            "unsupported OSM API version: {}",
-                            version
-                        )));
-                    }
-                    continue;
-                }
-                match name.local_name.as_str() {
-                    ELEM_NODE => {
-                        if editing.is_some() {
-                            return Err(XmlParseError(format!(
-                                "unexpected element <{}>",
-                                ELEM_NODE
-                            )));
-                        }
-                        let n = {
-                            let metadata = get_metadata(&attr_map)?;
-                            let lon = parse_option::<f64>(&attr_map.get(ATTR_LON))?;
-                            let lat = parse_option::<f64>(&attr_map.get(ATTR_LAT))?;
-                            Node::from(metadata, TagMap::new(), LonLat::from_floats(lon, lat))
-                        };
-                        editing = Some(n.get_id());
-                        data.nodes.insert(n.metadata.id_num, n);
-                        stack.push(ELEM_NODE);
-                    }
-                    ELEM_WAY => {
-                        if editing.is_some() {
-                            return Err(XmlParseError(format!(
-                                "unexpected element <{}>",
-                                ELEM_WAY
-                            )));
-                        }
-                        let w = {
-                            let metadata = get_metadata(&attr_map)?;
-                            Way::from(metadata, TagMap::new(), Vec::new())
-                        };
-                        editing = Some(w.get_id());
-                        data.ways.insert(w.metadata.id_num, w);
-                        stack.push(ELEM_WAY);
-                    }
-                    ELEM_RELATION => {
-                        if editing.is_some() {
-                            return Err(XmlParseError(format!(
-                                "unexpected element <{}>",
-                                ELEM_RELATION
-                            )));
-                        }
-                        let r = {
-                            let metadata = get_metadata(&attr_map)?;
-                            Relation::from(metadata, TagMap::new(), Vec::new())
-                        };
-                        editing = Some(r.get_id());
-                        data.rels.insert(r.metadata.id_num, r);
-                        stack.push(ELEM_RELATION);
-                    }
-                    ELEM_WAYNODE => {
-                        let Some(feature_id) = editing else {
-                            return Err(XmlParseError(format!(
-                                "unexpected element <{}>",
-                                ELEM_WAYNODE
-                            )));
-                        };
-                        if feature_id.type_char() != 'w'
-                            || *stack.last().unwrap_or(&"") != ELEM_WAY
-                        {
-                            return Err(XmlParseError(format!(
-                                "invalid state while parsing <{}>",
-                                ELEM_WAYNODE
-                            )));
-                        }
-                        let Some(way) = data.ways.get_mut(&feature_id.value()) else {
-                            return Err(XmlParseError(format!(
-                                "<{}> for missing {}",
-                                ELEM_WAYNODE, ELEM_WAY
-                            )));
-                        };
-                        way.nodes.push(get_node_ref(&attr_map)?);
-                    }
-                    ELEM_MEMBER => {
-                        let Some(feature_id) = editing else {
-                            return Err(XmlParseError(format!(
-                                "unexpected element <{}>",
-                                ELEM_MEMBER
-                            )));
-                        };
-                        if feature_id.type_char() != 'r'
-                            || *stack.last().unwrap_or(&"") != ELEM_RELATION
-                        {
-                            return Err(XmlParseError(format!(
-                                "invalid state while parsing <{}>",
-                                ELEM_MEMBER
-                            )));
-                        }
-                        let Some(rel) = data.rels.get_mut(&feature_id.value()) else {
-                            return Err(XmlParseError(format!(
-                                "<{}> for missing {}",
-                                ELEM_MEMBER, ELEM_RELATION
-                            )));
-                        };
-                        rel.members.push(get_member(&attr_map)?);
-                    }
-                    ELEM_TAG => {
-                        let stack_top = *stack.last().unwrap_or(&"");
-                        let Some(feature_id) = editing else {
-                            return Err(XmlParseError(format!(
-                                "unexpected element <{}>",
-                                ELEM_TAG
-                            )));
-                        };
-                        add_tag(&feature_id, &attr_map, stack_top, data)?;
-                    }
-                    ELEM_BOUNDS | ELEM_NOTE | ELEM_META => {}
-                    _ => {
-                        eprintln!("unexpected element <{}>", name.local_name);
-                    }
-                }
+                parse_start_element(data, &mut stack, &mut editing, name.local_name, &attr_map)?;
             }
             Ok(EndElement { name }) => {
                 match name.local_name.as_str() {
                     ELEM_OSM => {
                         stack.pop();
+                        if !stack.is_empty() {
+                            eprintln!("</{}>, expected empty stack", ELEM_OSM);
+                        }
                     }
                     ELEM_NODE | ELEM_WAY | ELEM_RELATION => {
                         stack.pop();
@@ -268,6 +138,135 @@ pub fn read_features<R: Read>(
                 eprintln!("Error: {e}");
             }
             _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn parse_start_element(
+    data: &mut DataSet,
+    stack: &mut Vec<&str>,
+    editing: &mut Option<FeatureId>,
+    name: String,
+    attr_map: &HashMap<String, String>,
+) -> Result<(), Error> {
+    if name.as_str() == ELEM_OSM {
+        if stack.is_empty() {
+            stack.push(ELEM_OSM);
+        } else {
+            return Err(XmlParseError(format!(
+                "unexpected element <{0}> inside <{0}>",
+                ELEM_OSM
+            )));
+        }
+        let Some(version) = attr_map.get(ATTR_VER) else {
+            return Err(XmlParseError(format!(
+                "<{}> missing attribute {}",
+                ELEM_OSM, ATTR_VER
+            )));
+        };
+        if version.trim() != "0.6" {
+            return Err(XmlParseError(format!(
+                "unsupported OSM API version: {}",
+                version
+            )));
+        }
+        return Ok(());
+    }
+    match name.as_str() {
+        ELEM_NODE => {
+            if editing.is_some() {
+                return Err(XmlParseError(format!("unexpected element <{}>", ELEM_NODE)));
+            }
+            let n = {
+                let metadata = get_metadata(&attr_map)?;
+                let lon = parse_option::<f64>(&attr_map.get(ATTR_LON))?;
+                let lat = parse_option::<f64>(&attr_map.get(ATTR_LAT))?;
+                Node::from(metadata, TagMap::new(), LonLat::from_floats(lon, lat))
+            };
+            *editing = Some(n.get_id());
+            data.nodes.insert(n.metadata.id_num, n);
+            stack.push(ELEM_NODE);
+        }
+        ELEM_WAY => {
+            if editing.is_some() {
+                return Err(XmlParseError(format!("unexpected element <{}>", ELEM_WAY)));
+            }
+            let w = {
+                let metadata = get_metadata(&attr_map)?;
+                Way::from(metadata, TagMap::new(), Vec::new())
+            };
+            *editing = Some(w.get_id());
+            data.ways.insert(w.metadata.id_num, w);
+            stack.push(ELEM_WAY);
+        }
+        ELEM_RELATION => {
+            if editing.is_some() {
+                return Err(XmlParseError(format!(
+                    "unexpected element <{}>",
+                    ELEM_RELATION
+                )));
+            }
+            let r = {
+                let metadata = get_metadata(&attr_map)?;
+                Relation::from(metadata, TagMap::new(), Vec::new())
+            };
+            *editing = Some(r.get_id());
+            data.rels.insert(r.metadata.id_num, r);
+            stack.push(ELEM_RELATION);
+        }
+        ELEM_WAYNODE => {
+            let Some(feature_id) = editing else {
+                return Err(XmlParseError(format!(
+                    "unexpected element <{}>",
+                    ELEM_WAYNODE
+                )));
+            };
+            if feature_id.type_char() != 'w' || *stack.last().unwrap_or(&"") != ELEM_WAY {
+                return Err(XmlParseError(format!(
+                    "invalid state while parsing <{}>",
+                    ELEM_WAYNODE
+                )));
+            }
+            let Some(way) = data.ways.get_mut(&feature_id.value()) else {
+                return Err(XmlParseError(format!(
+                    "<{}> for missing {}",
+                    ELEM_WAYNODE, ELEM_WAY
+                )));
+            };
+            way.nodes.push(get_node_ref(&attr_map)?);
+        }
+        ELEM_MEMBER => {
+            let Some(feature_id) = editing else {
+                return Err(XmlParseError(format!(
+                    "unexpected element <{}>",
+                    ELEM_MEMBER
+                )));
+            };
+            if feature_id.type_char() != 'r' || *stack.last().unwrap_or(&"") != ELEM_RELATION {
+                return Err(XmlParseError(format!(
+                    "invalid state while parsing <{}>",
+                    ELEM_MEMBER
+                )));
+            }
+            let Some(rel) = data.rels.get_mut(&feature_id.value()) else {
+                return Err(XmlParseError(format!(
+                    "<{}> for missing {}",
+                    ELEM_MEMBER, ELEM_RELATION
+                )));
+            };
+            rel.members.push(get_member(&attr_map)?);
+        }
+        ELEM_TAG => {
+            let stack_top = *stack.last().unwrap_or(&"");
+            let Some(feature_id) = editing else {
+                return Err(XmlParseError(format!("unexpected element <{}>", ELEM_TAG)));
+            };
+            add_tag(&feature_id, &attr_map, stack_top, data)?;
+        }
+        ELEM_BOUNDS | ELEM_NOTE | ELEM_META => {}
+        _ => {
+            eprintln!("unexpected element <{}>", name);
         }
     }
     Ok(())
@@ -540,7 +539,7 @@ fn write_rel_member(
         'n' => ELEM_NODE,
         'w' => ELEM_WAY,
         'r' => ELEM_RELATION,
-        _ => panic!()
+        _ => panic!(),
     };
     out.write_all(
         format!(
