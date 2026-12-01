@@ -42,8 +42,8 @@ pub trait Identify {
 /// A unique identifier for an OSM feature
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FeatureId {
-    /// Feature type; Node, Way, or Relation
-    type_id: TypeId,
+    /// Indicates the OSM feature type; 'n' = Node, 'w' = Way, 'r' = Relation
+    type_id: char,
 
     /// A numeric identifier; the value is unique among features of the same type
     val: i64,
@@ -54,7 +54,16 @@ impl FeatureId {
     where
         T: 'static + Identify,
     {
-        let type_id = TypeId::of::<T>();
+        let t = TypeId::of::<T>();
+        let type_id = if t == TypeId::of::<Node>() {
+            'n'
+        } else if t == TypeId::of::<Way>() {
+            'w'
+        } else if t == TypeId::of::<Relation>() {
+            'r'
+        } else {
+            '?'
+        };
         Self { type_id, val }
     }
 
@@ -62,16 +71,8 @@ impl FeatureId {
         self.val
     }
 
-    pub fn is_node(&self) -> bool {
-        self.type_id == TypeId::of::<Node>()
-    }
-
-    pub fn is_way(&self) -> bool {
-        self.type_id == TypeId::of::<Way>()
-    }
-
-    pub fn is_relation(&self) -> bool {
-        self.type_id == TypeId::of::<Relation>()
+    pub fn type_char(&self) -> char {
+        self.type_id
     }
 }
 
