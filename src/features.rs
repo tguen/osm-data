@@ -32,13 +32,15 @@ impl LonLat {
     }
 }
 
-///
+/// Indicates that the object can be uniquely identified as an OSM feature.
 pub trait Identify {
-    /// Get a FeatureId that uniquely identifies a feature
+    /// Get a [FeatureId] that uniquely identifies an OSM feature
     fn get_id(&self) -> FeatureId;
 }
 
-/// A unique identifier for an OSM feature
+/// A unique identifier for an OSM feature. The values correspond to the three
+/// OSM types, each containing an i64. These can be used to look up a feature
+/// object in a [DataSet].
 #[derive(Clone, Copy, Debug)]
 pub enum FeatureId {
     Node(i64),
@@ -46,28 +48,53 @@ pub enum FeatureId {
     Relation(i64),
 }
 
-///
+/// Attributes shared by all OSM features. The id and version numbers are
+/// required, and visible is assumed to be true unless specified otherwise.
 #[derive(Clone, Debug)]
 pub struct Metadata {
+    /// A value that uniquely identifies a feature among features of the same
+    /// type.
     ///
+    /// This property is required for OSM XML data, and will be negative for
+    /// newly created features.
     pub id_num: i64,
 
+    /// This value is incremented each time the feature is uploaded to the
+    /// database.
     ///
+    /// This property is required for OSM XML data, and will be zero for
+    /// newly created features.
     pub version: u32,
 
+    /// The id number of the last changeset that touched the feature.
     ///
+    /// This property may be missing from OSM XML data, and will be None for
+    /// newly created features.
     pub changeset: Option<u64>,
 
-    /// The id of the user who last modified the feature
+    /// The id of the user who last modified the feature.
+    ///
+    /// This property may be missing from OSM XML data, and will be None for
+    /// newly created features.
     pub user_id: Option<u64>,
 
-    /// The name of the user who last modified the feature
+    /// The name of the user who last modified the feature.
+    ///
+    /// This property may be missing from OSM XML data, and will be None for
+    /// newly created features.
     pub user_name: Option<String>,
 
-    /// The time at which the feature was last updated in the database
+    /// The time at which the feature was last updated in the database.
+    ///
+    /// This property may be missing from OSM XML data, and will be None for
+    /// newly created features.
     pub timestamp: Option<String>,
 
-    /// A feature that has been "deleted" on the server will have visible=false, else true
+    /// A feature that has been "deleted" on the server will have visible=false,
+    /// else true.
+    ///
+    /// This property may be missing from OSM XML data, and is assumed to be
+    /// true. Also true for newly created features.
     pub visible: bool,
 }
 

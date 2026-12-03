@@ -19,11 +19,12 @@ pub const STRING_MAX_LENGTH: usize = 255;
 pub struct OsmString(String);
 
 impl OsmString {
+    /// Creates an empty OsmString object.
     pub fn new() -> Self {
         Self(String::new())
     }
 
-    /// Creates a TagString object containing the string passed as argument.
+    /// Creates an OsmString object containing the string passed as argument.
     /// Panics if str contains more than [STRING_MAX_LENGTH] chars
     pub fn assert_from(str: &str) -> Self {
         assert!(str.chars().count() <= STRING_MAX_LENGTH);
@@ -77,32 +78,32 @@ impl fmt::Display for OsmString {
 pub struct TagMap(HashMap<OsmString, OsmString>);
 
 impl TagMap {
-    ///
+    /// Creates an empty tag set.
     pub fn new() -> Self {
         Self(HashMap::new())
     }
 
-    ///
+    /// Creates an empty tag set that can hold the specified number of key-value pairs.
     pub fn with_capacity(capacity: usize) -> Self {
         Self(HashMap::with_capacity(capacity))
     }
 
-    ///
+    /// Returns the number of key-value pairs in the tag set.
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
-    ///
+    /// Indicates whether any key-value pairs exist in the tag set.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    ///
+    /// Indicates whether a key exists in the tag set with any value.
     pub fn has_key(&self, key: &OsmString) -> bool {
         self.0.contains_key(key)
     }
 
-    ///
+    /// Indicates whether a key exists in the tag set with the specified value.
     pub fn has_tag(&self, key: &OsmString, value: &OsmString) -> bool {
         let Some(v) = self.0.get(key) else {
             return false;
@@ -110,23 +111,21 @@ impl TagMap {
         v == value
     }
 
-    ///
+    /// Returns the value associated with the specified key.
     pub fn get_value(&self, key: &OsmString) -> Option<&OsmString> {
         self.0.get(key)
     }
 
-    ///
+    /// Adds a key and value to the tag set.
     pub fn insert(&mut self, key: OsmString, value: OsmString) -> Option<OsmString> {
         self.0.insert(key, value)
     }
 
-    ///
+    /// Removes a key and its associated value from the tag set.
     pub fn remove(&mut self, key: &OsmString) -> Option<OsmString> {
         self.0.remove(key)
     }
 }
-
-//
 
 impl ops::Index<&OsmString> for TagMap {
     type Output = OsmString;
@@ -152,8 +151,6 @@ impl ops::Index<&str> for TagMap {
     }
 }
 
-//
-
 impl ops::IndexMut<&OsmString> for TagMap {
     fn index_mut(&mut self, index: &OsmString) -> &mut Self::Output {
         self.0.get_mut(index).unwrap()
@@ -171,8 +168,6 @@ impl ops::IndexMut<&str> for TagMap {
         self.0.get_mut(&OsmString::assert_from(index)).unwrap()
     }
 }
-
-//
 
 impl IntoIterator for TagMap {
     type Item = (OsmString, OsmString);
@@ -196,9 +191,9 @@ impl<'a> IntoIterator for &'a TagMap {
 
 /// Indicates that the object contains a TagMap.
 pub trait Tagged {
-    ///
+    /// Returns a reference to the feature's [TagMap].
     fn get_tags(&self) -> &TagMap;
 
-    ///
+    /// Returns a mutable reference to the feature's [TagMap].
     fn get_tags_mut(&mut self) -> &mut TagMap;
 }
