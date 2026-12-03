@@ -1,7 +1,6 @@
 use crate::error::Error::{self, NonNegativeIdNum};
 use crate::tags::*;
 
-use std::any::TypeId;
 use std::collections::HashMap;
 use std::vec::Vec;
 
@@ -40,40 +39,11 @@ pub trait Identify {
 }
 
 /// A unique identifier for an OSM feature
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FeatureId {
-    /// Indicates the OSM feature type; 'n' = Node, 'w' = Way, 'r' = Relation
-    type_id: char,
-
-    /// A numeric identifier; the value is unique among features of the same type
-    val: i64,
-}
-
-impl FeatureId {
-    pub fn from<T>(val: i64) -> Self
-    where
-        T: 'static + Identify,
-    {
-        let t = TypeId::of::<T>();
-        let type_id = if t == TypeId::of::<Node>() {
-            'n'
-        } else if t == TypeId::of::<Way>() {
-            'w'
-        } else if t == TypeId::of::<Relation>() {
-            'r'
-        } else {
-            '?'
-        };
-        Self { type_id, val }
-    }
-
-    pub fn value(&self) -> i64 {
-        self.val
-    }
-
-    pub fn type_char(&self) -> char {
-        self.type_id
-    }
+#[derive(Clone, Copy, Debug)]
+pub enum FeatureId {
+    Node(i64),
+    Way(i64),
+    Relation(i64),
 }
 
 ///
@@ -155,7 +125,7 @@ impl Node {
 
 impl Identify for Node {
     fn get_id(&self) -> FeatureId {
-        FeatureId::from::<Self>(self.metadata.id_num)
+        FeatureId::Node(self.metadata.id_num)
     }
 }
 
@@ -224,7 +194,7 @@ impl Way {
 
 impl Identify for Way {
     fn get_id(&self) -> FeatureId {
-        FeatureId::from::<Self>(self.metadata.id_num)
+        FeatureId::Way(self.metadata.id_num)
     }
 }
 
@@ -238,8 +208,9 @@ impl Tagged for Way {
     }
 }
 
+///
 pub fn nodes_to_ids(nodes: &[Node]) -> Vec<i64> {
-    nodes.iter().map(|n| n.get_id().val).collect()
+    nodes.iter().map(|n| n.metadata.id_num).collect()
 }
 
 // Relation //////////////////////////////////////
@@ -300,7 +271,7 @@ impl Relation {
 
 impl Identify for Relation {
     fn get_id(&self) -> FeatureId {
-        FeatureId::from::<Self>(self.metadata.id_num)
+        FeatureId::Relation(self.metadata.id_num)
     }
 }
 
@@ -324,7 +295,7 @@ pub fn features_to_ids<T: Identify>(features: &[T]) -> Vec<FeatureId> {
 // TODO R* tree? Will it work with ways/rels that don't contain geometry?
 /// A set of features of any type; each type is stored in a map indexed by the
 /// feature id
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct DataSet {
     /// A map of node features indexed by node id
     pub nodes: HashMap<i64, Node>,
@@ -334,9 +305,64 @@ pub struct DataSet {
 
     /// A map of relation features indexed by relation id
     pub rels: HashMap<i64, Relation>,
-    //
-    // TODO get nodes from way(s)
-    // TODO get members from rel(s)
+}
+
+// FIXME confusing
+#[derive(Debug, Default)]
+pub struct RelationMemberSet<'a> {
+    /// Maps a node id number from r.members to a tuple comprised of a role
+    /// string and an Option which contains a reference to the corresponding
+    /// node object in this data set, if present.
+    pub nodes: HashMap<i64, (OsmString, Option<&'a Node>)>,
+
+    /// Maps a way id number from r.members to a tuple comprised of a role
+    /// string and an Option which contains a reference to the corresponding
+    /// way object in this data set, if present.
+    pub ways: HashMap<i64, (OsmString, Option<&'a Way>)>,
+
+    /// Maps a relation id number from r.members to a tuple comprised of a role
+    /// string and an Option which contains a reference to the corresponding
+    /// relation object in this data set, if present.
+    pub rels: HashMap<i64, (OsmString, Option<&'a Relation>)>,
+}
+
+impl DataSet {
+    ///
+    pub fn get_geometry_for_way(&self, w: &Way) -> HashMap<i64, Option<LonLat>> {
+        w.nodes
+            .iter()
+            .map(|&id| {
+                let Some(node) = self.nodes.get(&id) else {
+                    return (id, None);
+                };
+                (id, Some(node.location))
+            })
+            .collect()
+    }
+
+    ///
+    pub fn get_members_for_relation<'a>(&'a self, rel: &Relation) -> RelationMemberSet<'a> {
+        let mut members = RelationMemberSet::default();
+
+        for (role, feature_id) in &rel.members {
+            let role = role.to_owned();
+            match feature_id {
+                FeatureId::Node(id) => {
+                    let node = self.nodes.get(id);
+                    members.nodes.insert(*id, (role, node));
+                }
+                FeatureId::Way(id) => {
+                    let way = self.ways.get(id);
+                    members.ways.insert(*id, (role, way));
+                }
+                FeatureId::Relation(id) => {
+                    let rel = self.rels.get(id);
+                    members.rels.insert(*id, (role, rel));
+                }
+            }
+        }
+        members
+    }
 }
 
 // Tests /////////////////////////////////////////
@@ -371,7 +397,7 @@ mod tests {
         assert_eq!(way.nodes.len(), 3);
 
         let mut ids = nodes.iter().map(|n| n.get_id()).collect::<Vec<FeatureId>>();
-        ids.push(way.get_id());
+        ids.push(FeatureId::Way(way.metadata.id_num));
         let rel = Relation::new(-1, &ids).unwrap();
         assert_eq!(rel.members.len(), nodes.len() + 1);
     }

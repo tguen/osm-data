@@ -85,6 +85,7 @@ pub fn read_features_to_rc<R: Read>(read: &mut io::BufReader<R>) -> Result<Rc<Da
     Ok(rc)
 }
 
+// FIXME Panics if `read` contains strings longer than [OsmString] max length.
 /// Read features from a file in [OSM XML](https://wiki.openstreetmap.org/wiki/OSM_XML)
 /// format and return a [DataSet] built from the file contents, or an
 /// [XmlParseError] if parsing fails. It is strongly recommended to pass a
@@ -178,26 +179,28 @@ fn parse_start_element(
             if editing.is_some() {
                 return Err(XmlParseError(format!("unexpected element <{}>", ELEM_NODE)));
             }
-            let n = {
-                let metadata = get_metadata(&attr_map)?;
+            let node = {
+                let metadata = get_metadata(attr_map)?;
                 let lon = parse_option::<f64>(&attr_map.get(ATTR_LON))?;
                 let lat = parse_option::<f64>(&attr_map.get(ATTR_LAT))?;
                 Node::from(metadata, TagMap::new(), LonLat::from_floats(lon, lat))
             };
-            *editing = Some(n.get_id());
-            data.nodes.insert(n.metadata.id_num, n);
+            let id = node.metadata.id_num;
+            data.nodes.insert(id, node);
+            *editing = Some(FeatureId::Node(id));
             stack.push(ELEM_NODE);
         }
         ELEM_WAY => {
             if editing.is_some() {
                 return Err(XmlParseError(format!("unexpected element <{}>", ELEM_WAY)));
             }
-            let w = {
-                let metadata = get_metadata(&attr_map)?;
+            let way = {
+                let metadata = get_metadata(attr_map)?;
                 Way::from(metadata, TagMap::new(), Vec::new())
             };
-            *editing = Some(w.get_id());
-            data.ways.insert(w.metadata.id_num, w);
+            let id = way.metadata.id_num;
+            data.ways.insert(id, way);
+            *editing = Some(FeatureId::Way(id));
             stack.push(ELEM_WAY);
         }
         ELEM_RELATION => {
@@ -207,12 +210,13 @@ fn parse_start_element(
                     ELEM_RELATION
                 )));
             }
-            let r = {
-                let metadata = get_metadata(&attr_map)?;
+            let rel = {
+                let metadata = get_metadata(attr_map)?;
                 Relation::from(metadata, TagMap::new(), Vec::new())
             };
-            *editing = Some(r.get_id());
-            data.rels.insert(r.metadata.id_num, r);
+            let id = rel.metadata.id_num;
+            data.rels.insert(id, rel);
+            *editing = Some(FeatureId::Relation(id));
             stack.push(ELEM_RELATION);
         }
         ELEM_WAYNODE => {
@@ -222,19 +226,21 @@ fn parse_start_element(
                     ELEM_WAYNODE
                 )));
             };
-            if feature_id.type_char() != 'w' || *stack.last().unwrap_or(&"") != ELEM_WAY {
+            let (FeatureId::Way(id), true) = (feature_id, *stack.last().unwrap_or(&"") == ELEM_WAY)
+            else {
+                // either feature_id is not a way or stack doesn't have way on top
                 return Err(XmlParseError(format!(
                     "invalid state while parsing <{}>",
                     ELEM_WAYNODE
                 )));
-            }
-            let Some(way) = data.ways.get_mut(&feature_id.value()) else {
+            };
+            let Some(way) = data.ways.get_mut(id) else {
                 return Err(XmlParseError(format!(
                     "<{}> for missing {}",
                     ELEM_WAYNODE, ELEM_WAY
                 )));
             };
-            way.nodes.push(get_node_ref(&attr_map)?);
+            way.nodes.push(get_node_ref(attr_map)?);
         }
         ELEM_MEMBER => {
             let Some(feature_id) = editing else {
@@ -243,26 +249,29 @@ fn parse_start_element(
                     ELEM_MEMBER
                 )));
             };
-            if feature_id.type_char() != 'r' || *stack.last().unwrap_or(&"") != ELEM_RELATION {
+            let (FeatureId::Relation(id), true) =
+                (feature_id, *stack.last().unwrap_or(&"") == ELEM_RELATION)
+            else {
+                // either feature_id is not a rel or stack doesn't have rel on top
                 return Err(XmlParseError(format!(
                     "invalid state while parsing <{}>",
                     ELEM_MEMBER
                 )));
-            }
-            let Some(rel) = data.rels.get_mut(&feature_id.value()) else {
+            };
+            let Some(rel) = data.rels.get_mut(id) else {
                 return Err(XmlParseError(format!(
                     "<{}> for missing {}",
                     ELEM_MEMBER, ELEM_RELATION
                 )));
             };
-            rel.members.push(get_member(&attr_map)?);
+            rel.members.push(get_member(attr_map)?);
         }
         ELEM_TAG => {
             let stack_top = *stack.last().unwrap_or(&"");
             let Some(feature_id) = editing else {
                 return Err(XmlParseError(format!("unexpected element <{}>", ELEM_TAG)));
             };
-            add_tag(&feature_id, &attr_map, stack_top, data)?;
+            add_tag(data, stack_top, feature_id, attr_map)?;
         }
         ELEM_BOUNDS | ELEM_NOTE | ELEM_META => {}
         _ => {
@@ -328,9 +337,9 @@ fn get_member(attrs: &HashMap<String, String>) -> Result<(OsmString, FeatureId),
         }
     };
     let feat_id = match t.as_str() {
-        ELEM_NODE => FeatureId::from::<Node>(id),
-        ELEM_WAY => FeatureId::from::<Way>(id),
-        ELEM_RELATION => FeatureId::from::<Relation>(id),
+        ELEM_NODE => FeatureId::Node(id),
+        ELEM_WAY => FeatureId::Way(id),
+        ELEM_RELATION => FeatureId::Relation(id),
         _ => {
             return Err(XmlParseError(format!(
                 "<{}> has unrecognized type: {}",
@@ -338,15 +347,14 @@ fn get_member(attrs: &HashMap<String, String>) -> Result<(OsmString, FeatureId),
             )));
         }
     };
-    let role = OsmString::assert_from(role);
-    Ok((role.clone(), feat_id))
+    Ok((OsmString::assert_from(role), feat_id))
 }
 
 fn add_tag(
+    data: &mut DataSet,
+    stack_top: &str,
     feature_id: &FeatureId,
     attrs: &HashMap<String, String>,
-    stack_top: &str,
-    data: &mut DataSet,
 ) -> Result<(), Error> {
     let Some(key) = attrs.get(ATTR_KEY) else {
         return Err(XmlParseError(format!(
@@ -362,15 +370,15 @@ fn add_tag(
     };
     let (key, val) = (OsmString::assert_from(key), OsmString::assert_from(val));
 
-    match feature_id.type_char() {
-        'n' => {
+    match feature_id {
+        FeatureId::Node(id) => {
             if stack_top != ELEM_NODE {
                 return Err(XmlParseError(format!(
                     "invalid state while parsing <{}>",
                     ELEM_TAG
                 )));
             }
-            let Some(n) = data.nodes.get_mut(&feature_id.value()) else {
+            let Some(n) = data.nodes.get_mut(id) else {
                 return Err(XmlParseError(format!(
                     "<{}> for missing {}",
                     ELEM_TAG, ELEM_NODE
@@ -378,14 +386,14 @@ fn add_tag(
             };
             n.add_tag(key, val);
         }
-        'w' => {
+        FeatureId::Way(id) => {
             if stack_top != ELEM_WAY {
                 return Err(XmlParseError(format!(
                     "invalid state while parsing <{}>",
                     ELEM_TAG
                 )));
             }
-            let Some(w) = data.ways.get_mut(&feature_id.value()) else {
+            let Some(w) = data.ways.get_mut(id) else {
                 return Err(XmlParseError(format!(
                     "<{}> for missing {}",
                     ELEM_TAG, ELEM_WAY
@@ -393,26 +401,20 @@ fn add_tag(
             };
             w.add_tag(key, val);
         }
-        'r' => {
+        FeatureId::Relation(id) => {
             if stack_top != ELEM_RELATION {
                 return Err(XmlParseError(format!(
                     "invalid state while parsing <{}>",
                     ELEM_TAG
                 )));
             }
-            let Some(r) = data.rels.get_mut(&feature_id.value()) else {
+            let Some(r) = data.rels.get_mut(id) else {
                 return Err(XmlParseError(format!(
                     "<{}> for missing {}",
                     ELEM_TAG, ELEM_RELATION
                 )));
             };
             r.add_tag(key, val);
-        }
-        _ => {
-            return Err(XmlParseError(format!(
-                "<{}> for unknown feature type",
-                ELEM_TAG
-            )));
         }
     }
     Ok(())
@@ -508,8 +510,8 @@ fn write_way(way: &Way, mut out: &mut dyn Write) -> Result<(), io::Error> {
 fn write_relation(rel: &Relation, mut out: &mut dyn Write) -> Result<(), io::Error> {
     let attrs = metadata_attrs(&rel.metadata);
     out.write_all(format!("<{}{}>\n", ELEM_RELATION, attrs).as_bytes())?;
-    for (role, feat_id) in &rel.members {
-        write_rel_member(role, feat_id, out)?;
+    for (role, feature_id) in &rel.members {
+        write_rel_member(role, feature_id, out)?;
     }
     for (key, val) in &rel.tags {
         write_tag(key, val, &mut out)?;
@@ -532,21 +534,20 @@ fn write_way_node(id_num: &i64, out: &mut dyn Write) -> Result<(), io::Error> {
 
 fn write_rel_member(
     role: &OsmString,
-    feat_id: &FeatureId,
+    feature_id: &FeatureId,
     out: &mut dyn Write,
 ) -> Result<(), io::Error> {
-    let type_str = match feat_id.type_char() {
-        'n' => ELEM_NODE,
-        'w' => ELEM_WAY,
-        'r' => ELEM_RELATION,
-        _ => panic!(),
+    let (type_str, id) = match feature_id {
+        FeatureId::Node(id) => (ELEM_NODE, id),
+        FeatureId::Way(id) => (ELEM_WAY, id),
+        FeatureId::Relation(id) => (ELEM_RELATION, id),
     };
     out.write_all(
         format!(
             " <{}{}{}{}/>\n",
             ELEM_MEMBER,
             attr_to_string(ATTR_TYPE, &type_str.to_string()),
-            attr_to_string(ATTR_REF, &feat_id.value().to_string()),
+            attr_to_string(ATTR_REF, &id.to_string()),
             attr_to_string(ATTR_ROLE, role.into()),
         )
         .as_bytes(),
