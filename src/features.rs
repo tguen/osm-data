@@ -1,42 +1,9 @@
 use crate::error::Error::{self, NonNegativeIdNum};
+use crate::i32_geometry::I32LonLat;
 use crate::tags::*;
 
 use std::collections::HashMap;
 use std::vec::Vec;
-
-/// The numeric type used for a coordinate's longitude and latitude
-pub type CoordNum = i32;
-
-/// A geographic coordinate comprised of longitude and latitude values
-#[derive(Clone, Copy, Debug)]
-pub struct LonLat {
-    pub longitude: CoordNum,
-    pub latitude: CoordNum,
-}
-
-impl LonLat {
-    /// Create a LonLat from a pair of i32 representing longitude and latitude
-    pub fn from_ints(longitude: i32, latitude: i32) -> Self {
-        LonLat {
-            longitude,
-            latitude,
-        }
-    }
-
-    /// Create a LonLat from a pair of f64 representing longitude and latitude
-    pub fn from_floats(longitude: f64, latitude: f64) -> Self {
-        LonLat {
-            longitude: (longitude * 1e7) as CoordNum,
-            latitude: (latitude * 1e7) as CoordNum,
-        }
-    }
-}
-
-/// Indicates that the object can be uniquely identified as an OSM feature.
-pub trait Identify {
-    /// Get a [FeatureId] that uniquely identifies an OSM feature
-    fn get_id(&self) -> FeatureId;
-}
 
 /// A unique identifier for an OSM feature. The values correspond to the three
 /// OSM types, each containing an i64. These can be used to look up a feature
@@ -46,6 +13,12 @@ pub enum FeatureId {
     Node(i64),
     Way(i64),
     Relation(i64),
+}
+
+/// Indicates that the object can be uniquely identified as an OSM feature.
+pub trait Identify {
+    /// Get a [FeatureId] that uniquely identifies an OSM feature
+    fn get_id(&self) -> FeatureId;
 }
 
 /// Attributes shared by all OSM features. The id and version numbers are
@@ -110,12 +83,12 @@ pub struct Node {
     pub tags: TagMap,
 
     ///
-    pub location: LonLat,
+    pub location: I32LonLat,
 }
 
 impl Node {
     /// Create a node using data from the database, e.g. when parsing API response
-    pub fn from(metadata: Metadata, tags: TagMap, location: LonLat) -> Self {
+    pub fn from(metadata: Metadata, tags: TagMap, location: I32LonLat) -> Self {
         Self {
             metadata,
             tags,
@@ -124,7 +97,7 @@ impl Node {
     }
 
     ///
-    pub fn new(id_num: i64, location: LonLat) -> Result<Self, Error> {
+    pub fn new(id_num: i64, location: I32LonLat) -> Result<Self, Error> {
         if id_num >= 0 {
             return Err(NonNegativeIdNum);
         }
@@ -355,7 +328,7 @@ pub struct RelationMemberSet<'a> {
 
 impl DataSet {
     ///
-    pub fn get_geometry_for_way(&self, w: &Way) -> HashMap<i64, Option<LonLat>> {
+    pub fn get_geometry_for_way(&self, w: &Way) -> HashMap<i64, Option<I32LonLat>> {
         w.nodes
             .iter()
             .map(|&id| {
@@ -409,16 +382,16 @@ mod tests {
 
     #[test]
     fn new_positive_id() {
-        let n = Node::new(1, LonLat::from_ints(0, 0));
+        let n = Node::new(1, I32LonLat::from_ints(0, 0));
         assert!(n.is_err());
     }
 
     #[test]
     fn create() {
         let nodes = vec![
-            Node::new(-1, LonLat::from_ints(-122_6700000, 45_5200000)).unwrap(),
-            Node::new(-2, LonLat::from_floats(-122.67, 45.53)).unwrap(),
-            Node::new(-3, LonLat::from_floats(-122.67, 45.55)).unwrap(),
+            Node::new(-1, I32LonLat::from_ints(-122_6700000, 45_5200000)).unwrap(),
+            Node::new(-2, I32LonLat::from_floats(-122.67, 45.53)).unwrap(),
+            Node::new(-3, I32LonLat::from_floats(-122.67, 45.55)).unwrap(),
         ];
         let way = Way::new(-1, nodes_to_ids(&nodes)).unwrap();
         assert_eq!(way.nodes.len(), 3);
@@ -450,7 +423,7 @@ mod tests {
                 ("wikidata", "Q3870"),
                 ("wikipedia", "en:Nairobi"),
             ]),
-            LonLat::from_ints(-1_2890006, 36_8172812),
+            I32LonLat::from_ints(-1_2890006, 36_8172812),
         );
         assert_eq!(nairobi.metadata.id_num, 27565105);
         assert_eq!(nairobi.tags["name"], OsmString::assert_from("Nairobi"));

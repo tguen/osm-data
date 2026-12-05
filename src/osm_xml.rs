@@ -1,5 +1,6 @@
 use crate::error::Error::{self, XmlParseError};
 use crate::features::*;
+use crate::i32_geometry::I32LonLat;
 use crate::tags::*;
 
 use std::collections::HashMap;
@@ -183,7 +184,7 @@ fn parse_start_element(
                 let metadata = get_metadata(attr_map)?;
                 let lon = parse_option::<f64>(&attr_map.get(ATTR_LON))?;
                 let lat = parse_option::<f64>(&attr_map.get(ATTR_LAT))?;
-                Node::from(metadata, TagMap::new(), LonLat::from_floats(lon, lat))
+                Node::from(metadata, TagMap::new(), I32LonLat::from_floats(lon, lat))
             };
             let id = node.metadata.id_num;
             data.nodes.insert(id, node);
