@@ -574,8 +574,9 @@ fn write_tag(key: &OsmString, val: &OsmString, out: &mut dyn Write) -> Result<()
 #[cfg(test)]
 mod tests {
     use crate::osm_xml;
-    use std::fs::{File, OpenOptions};
+    use std::fs::{self, File, OpenOptions};
     use std::io::BufReader;
+    use std::path::Path;
 
     #[test]
     fn read_xml_file() {
@@ -602,6 +603,10 @@ mod tests {
 
     #[test]
     fn write_xml_file() {
+        let out_dir = Path::new("test-output");
+        if !out_dir.is_dir() && fs::create_dir(out_dir).is_err() {
+            panic!("failed to create output directory");
+        }
         let Ok(in_file) = File::open("test-data/pdx.osm") else {
             panic!("file not found");
         };
@@ -618,7 +623,7 @@ mod tests {
             .write(true)
             .create(true)
             .truncate(true)
-            .open("test-data/write-xml.osm");
+            .open(out_dir.join("write-xml.osm"));
         let Ok(mut out_file) = out_file else {
             panic!("failed to open file");
         };
