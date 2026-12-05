@@ -186,7 +186,7 @@ fn parse_start_element(
                 let lat = parse_option::<f64>(&attr_map.get(ATTR_LAT))?;
                 Node::from(metadata, TagMap::new(), I32LonLat::from_floats(lon, lat))
             };
-            let id = node.metadata.id_num;
+            let id = node.metadata().id_num;
             data.nodes.insert(id, node);
             *editing = Some(FeatureId::Node(id));
             stack.push(ELEM_NODE);
@@ -199,7 +199,7 @@ fn parse_start_element(
                 let metadata = get_metadata(attr_map)?;
                 Way::from(metadata, TagMap::new(), Vec::new())
             };
-            let id = way.metadata.id_num;
+            let id = way.metadata().id_num;
             data.ways.insert(id, way);
             *editing = Some(FeatureId::Way(id));
             stack.push(ELEM_WAY);
@@ -215,7 +215,7 @@ fn parse_start_element(
                 let metadata = get_metadata(attr_map)?;
                 Relation::from(metadata, TagMap::new(), Vec::new())
             };
-            let id = rel.metadata.id_num;
+            let id = rel.metadata().id_num;
             data.rels.insert(id, rel);
             *editing = Some(FeatureId::Relation(id));
             stack.push(ELEM_RELATION);
@@ -359,65 +359,45 @@ fn add_tag(
 ) -> Result<(), Error> {
     let Some(key) = attrs.get(ATTR_KEY) else {
         return Err(XmlParseError(format!(
-            "<{}> missing attribute: {}",
-            ELEM_TAG, ATTR_KEY
+            "<{}> missing key attribute",
+            ELEM_TAG
         )));
     };
     let Some(val) = attrs.get(ATTR_VAL) else {
         return Err(XmlParseError(format!(
-            "<{}> missing value for attribute: {}",
+            "<{}> missing value attribute for key: {}",
             ELEM_TAG, key
         )));
     };
     let (key, val) = (OsmString::assert_from(key), OsmString::assert_from(val));
 
-    match feature_id {
-        FeatureId::Node(id) => {
-            if stack_top != ELEM_NODE {
-                return Err(XmlParseError(format!(
-                    "invalid state while parsing <{}>",
-                    ELEM_TAG
-                )));
-            }
-            let Some(n) = data.nodes.get_mut(id) else {
-                return Err(XmlParseError(format!(
-                    "<{}> for missing {}",
-                    ELEM_TAG, ELEM_NODE
-                )));
-            };
-            n.add_tag(key, val);
+    fn get_feature<'a, T: Tagged>(
+        stack_top: &str,
+        expect: &str,
+        map: &'a mut HashMap<i64, T>,
+        id: &i64,
+    ) -> Result<&'a mut T, Error> {
+        if stack_top != expect {
+            return Err(XmlParseError(format!(
+                "invalid state while parsing <{}>",
+                ELEM_TAG
+            )));
         }
-        FeatureId::Way(id) => {
-            if stack_top != ELEM_WAY {
-                return Err(XmlParseError(format!(
-                    "invalid state while parsing <{}>",
-                    ELEM_TAG
-                )));
-            }
-            let Some(w) = data.ways.get_mut(id) else {
-                return Err(XmlParseError(format!(
-                    "<{}> for missing {}",
-                    ELEM_TAG, ELEM_WAY
-                )));
-            };
-            w.add_tag(key, val);
-        }
-        FeatureId::Relation(id) => {
-            if stack_top != ELEM_RELATION {
-                return Err(XmlParseError(format!(
-                    "invalid state while parsing <{}>",
-                    ELEM_TAG
-                )));
-            }
-            let Some(r) = data.rels.get_mut(id) else {
-                return Err(XmlParseError(format!(
-                    "<{}> for missing {}",
-                    ELEM_TAG, ELEM_RELATION
-                )));
-            };
-            r.add_tag(key, val);
-        }
+        let Some(feature) = map.get_mut(id) else {
+            return Err(XmlParseError(format!(
+                "<{}> for missing {}",
+                ELEM_TAG, expect
+            )));
+        };
+        Ok(feature)
     }
+
+    let feature: &mut dyn Tagged = match feature_id {
+        FeatureId::Node(id) => get_feature(stack_top, ELEM_NODE, &mut data.nodes, id)?,
+        FeatureId::Way(id) => get_feature(stack_top, ELEM_WAY, &mut data.ways, id)?,
+        FeatureId::Relation(id) => get_feature(stack_top, ELEM_RELATION, &mut data.rels, id)?,
+    };
+    feature.tags_mut().insert(key, val);
     Ok(())
 }
 
@@ -477,18 +457,18 @@ fn metadata_attrs(metadata: &Metadata) -> String {
 }
 
 fn write_node(node: &Node, mut out: &mut dyn Write) -> Result<(), io::Error> {
-    let mut attrs = metadata_attrs(&node.metadata);
+    let mut attrs = metadata_attrs(node.metadata());
     let lon = (node.location.longitude as f64) / 1e7;
     let lat = (node.location.latitude as f64) / 1e7;
     attrs += attr_to_string(ATTR_LON, &lon.to_string()).as_str();
     attrs += attr_to_string(ATTR_LAT, &lat.to_string()).as_str();
-    if node.tags.is_empty() {
+    if node.tags().is_empty() {
         out.write_all(format!("<{}{}/>\n", ELEM_NODE, attrs).as_bytes())?;
         return Ok(());
     }
 
     out.write_all(format!("<{}{}>\n", ELEM_NODE, attrs).as_bytes())?;
-    for (key, val) in &node.tags {
+    for (key, val) in node.tags() {
         write_tag(key, val, &mut out)?;
     }
     out.write_all(format!("</{}>\n", ELEM_NODE).as_bytes())?;
@@ -496,12 +476,12 @@ fn write_node(node: &Node, mut out: &mut dyn Write) -> Result<(), io::Error> {
 }
 
 fn write_way(way: &Way, mut out: &mut dyn Write) -> Result<(), io::Error> {
-    let attrs = metadata_attrs(&way.metadata);
+    let attrs = metadata_attrs(way.metadata());
     out.write_all(format!("<{}{}>\n", ELEM_WAY, attrs).as_bytes())?;
     for node_ref in &way.nodes {
         write_way_node(node_ref, &mut out)?;
     }
-    for (key, val) in &way.tags {
+    for (key, val) in way.tags() {
         write_tag(key, val, &mut out)?;
     }
     out.write_all(format!("</{}>\n", ELEM_WAY).as_bytes())?;
@@ -509,12 +489,12 @@ fn write_way(way: &Way, mut out: &mut dyn Write) -> Result<(), io::Error> {
 }
 
 fn write_relation(rel: &Relation, mut out: &mut dyn Write) -> Result<(), io::Error> {
-    let attrs = metadata_attrs(&rel.metadata);
+    let attrs = metadata_attrs(rel.metadata());
     out.write_all(format!("<{}{}>\n", ELEM_RELATION, attrs).as_bytes())?;
     for (role, feature_id) in &rel.members {
         write_rel_member(role, feature_id, out)?;
     }
-    for (key, val) in &rel.tags {
+    for (key, val) in rel.tags() {
         write_tag(key, val, &mut out)?;
     }
     out.write_all(format!("</{}>\n", ELEM_RELATION).as_bytes())?;
@@ -574,6 +554,7 @@ fn write_tag(key: &OsmString, val: &OsmString, out: &mut dyn Write) -> Result<()
 #[cfg(test)]
 mod tests {
     use crate::osm_xml;
+    use crate::tags::Tagged;
     use std::fs::{self, File, OpenOptions};
     use std::io::BufReader;
     use std::path::Path;
@@ -598,7 +579,7 @@ mod tests {
 
         let rel = &data.rels[&186579];
         assert!(rel.members.len() == 232);
-        assert!(rel.tags.len() == 22);
+        assert!(rel.tags().len() == 22);
     }
 
     #[test]

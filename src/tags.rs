@@ -192,8 +192,8 @@ impl<'a> IntoIterator for &'a TagMap {
 /// Indicates that the object contains a TagMap.
 pub trait Tagged {
     /// Returns a reference to the feature's [TagMap].
-    fn get_tags(&self) -> &TagMap;
+    fn tags(&self) -> &TagMap;
 
     /// Returns a mutable reference to the feature's [TagMap].
-    fn get_tags_mut(&mut self) -> &mut TagMap;
+    fn tags_mut(&mut self) -> &mut TagMap;
 }

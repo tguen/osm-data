@@ -1,7 +1,6 @@
 use crate::error::Error::{self, NonNegativeIdNum};
 use crate::i32_geometry::I32LonLat;
 use crate::tags::*;
-
 use std::collections::HashMap;
 use std::vec::Vec;
 
@@ -13,12 +12,6 @@ pub enum FeatureId {
     Node(i64),
     Way(i64),
     Relation(i64),
-}
-
-/// Indicates that the object can be uniquely identified as an OSM feature.
-pub trait Identify {
-    /// Get a [FeatureId] that uniquely identifies an OSM feature
-    fn get_id(&self) -> FeatureId;
 }
 
 /// Attributes shared by all OSM features. The id and version numbers are
@@ -71,23 +64,48 @@ pub struct Metadata {
     pub visible: bool,
 }
 
+fn metadata_for_new_feature(id_num: i64) -> Metadata {
+    Metadata {
+        id_num,
+        version: 0,
+        changeset: None,
+        user_id: None,
+        user_name: None,
+        timestamp: None,
+        visible: true,
+    }
+}
+
+/// Indicates that the object is an OSM feature. This means that it contains
+/// metadata including a unique id, and a set of tags.
+pub trait OsmFeature: Tagged {
+    /// Get a [FeatureId] that uniquely identifies an OSM feature
+    fn id(&self) -> FeatureId;
+
+    /// Get an immutable reference to the feature's metadata.
+    fn metadata(&self) -> &Metadata;
+}
+
 // Node //////////////////////////////////////////
 
+/// An OSM feature with geometry consisting of a single coordinate pair.
 ///
+/// [OSM wiki](https://wiki.openstreetmap.org/wiki/Node)
 #[derive(Clone, Debug)]
 pub struct Node {
-    ///
-    pub metadata: Metadata,
+    metadata: Metadata,
 
-    ///
-    pub tags: TagMap,
+    tags: TagMap,
 
     ///
     pub location: I32LonLat,
 }
 
 impl Node {
-    /// Create a node using data from the database, e.g. when parsing API response
+    /// Create a node from metadata, a tag map, and a coordinate pair.
+    ///
+    /// This function is intended for creating features from a complete set of
+    /// data, i.e. data from the database via the API.
     pub fn from(metadata: Metadata, tags: TagMap, location: I32LonLat) -> Self {
         Self {
             metadata,
@@ -96,67 +114,62 @@ impl Node {
         }
     }
 
+    /// Create a new node using a **negative** id number that is **unique among
+    /// node features** and a coordinate.
     ///
+    /// Returns [NonNegativeIdNum] if the value of the `id_num` parameter is >= 0.
     pub fn new(id_num: i64, location: I32LonLat) -> Result<Self, Error> {
         if id_num >= 0 {
             return Err(NonNegativeIdNum);
         }
-
         Ok(Self {
-            metadata: Metadata {
-                id_num,
-                version: 0,
-                changeset: None,
-                user_id: None,
-                user_name: None,
-                timestamp: None,
-                visible: true,
-            },
+            metadata: metadata_for_new_feature(id_num),
             tags: TagMap::new(),
             location,
         })
     }
-
-    ///
-    pub fn add_tag(&mut self, key: OsmString, val: OsmString) {
-        self.tags.insert(key, val);
-    }
 }
 
-impl Identify for Node {
-    fn get_id(&self) -> FeatureId {
+impl OsmFeature for Node {
+    fn id(&self) -> FeatureId {
         FeatureId::Node(self.metadata.id_num)
+    }
+
+    fn metadata(&self) -> &Metadata {
+        &self.metadata
     }
 }
 
 impl Tagged for Node {
-    fn get_tags(&self) -> &TagMap {
+    fn tags(&self) -> &TagMap {
         &self.tags
     }
 
-    fn get_tags_mut(&mut self) -> &mut TagMap {
+    fn tags_mut(&mut self) -> &mut TagMap {
         &mut self.tags
     }
 }
 
 // Way ///////////////////////////////////////////
 
+/// An OSM feature that connects a series of [Node]s.
 ///
+/// [OSM wiki](https://wiki.openstreetmap.org/wiki/Way)
 #[derive(Clone, Debug)]
 pub struct Way {
-    ///
-    pub metadata: Metadata,
+    metadata: Metadata,
 
-    ///
-    pub tags: TagMap,
+    tags: TagMap,
 
-    // FIXME max length 2000
-    ///
+    // TODO max 2000
     pub nodes: Vec<i64>,
 }
 
 impl Way {
+    /// Create a way from metadata, a tag map, and a list of node ids.
     ///
+    /// This function is intended for creating features from a complete set of
+    /// data, i.e. data from the database via the API.
     pub fn from(metadata: Metadata, tags: TagMap, nodes: Vec<i64>) -> Self {
         Self {
             metadata,
@@ -165,72 +178,65 @@ impl Way {
         }
     }
 
+    /// Create a new way using a **negative** id number that is **unique among
+    /// way features** and a list of node ids.
     ///
+    /// Returns [NonNegativeIdNum] if the value of the `id_num` parameter is >= 0.
     pub fn new(id_num: i64, nodes: Vec<i64>) -> Result<Self, Error> {
         if id_num >= 0 {
             return Err(NonNegativeIdNum);
         }
-
         Ok(Self {
-            metadata: Metadata {
-                id_num,
-                version: 0,
-                changeset: None,
-                user_id: None,
-                user_name: None,
-                timestamp: None,
-                visible: true,
-            },
+            metadata: metadata_for_new_feature(id_num),
             tags: TagMap::new(),
             nodes,
         })
     }
-
-    ///
-    pub fn add_tag(&mut self, key: OsmString, val: OsmString) {
-        self.tags.insert(key, val);
-    }
 }
 
-impl Identify for Way {
-    fn get_id(&self) -> FeatureId {
+impl OsmFeature for Way {
+    fn id(&self) -> FeatureId {
         FeatureId::Way(self.metadata.id_num)
+    }
+
+    fn metadata(&self) -> &Metadata {
+        &self.metadata
     }
 }
 
 impl Tagged for Way {
-    fn get_tags(&self) -> &TagMap {
+    fn tags(&self) -> &TagMap {
         &self.tags
     }
 
-    fn get_tags_mut(&mut self) -> &mut TagMap {
+    fn tags_mut(&mut self) -> &mut TagMap {
         &mut self.tags
     }
 }
 
-///
-pub fn nodes_to_ids(nodes: &[Node]) -> Vec<i64> {
-    nodes.iter().map(|n| n.metadata.id_num).collect()
-}
-
 // Relation //////////////////////////////////////
 
+/// An OSM feature containing a list of other features, each paired with a
+/// `role` string. It should have a tag with `type` key.
 ///
+/// [OSM wiki](https://wiki.openstreetmap.org/wiki/Relation)
 #[derive(Clone, Debug)]
 pub struct Relation {
-    ///
-    pub metadata: Metadata,
+    metadata: Metadata,
 
-    ///
-    pub tags: TagMap,
+    tags: TagMap,
 
-    // FIXME max 32000? get max from API?
-    ///
+    // TODO max 32000, /api/0.6/capabilities
+    // TODO don't allow self-reference
     pub members: Vec<(OsmString, FeatureId)>,
 }
 
 impl Relation {
-    /// Create a relation from
+    /// Create a relation from metadata, a tag map, and a list of FeatureIds
+    /// paired with `role` strings.
+    ///
+    /// This function is intended for creating features from a complete set of
+    /// data, i.e. data from the database via the API.
     pub fn from(metadata: Metadata, tags: TagMap, members: Vec<(OsmString, FeatureId)>) -> Self {
         Self {
             metadata,
@@ -239,22 +245,16 @@ impl Relation {
         }
     }
 
+    /// Create a new relation using a **negative** id number that is **unique
+    /// among relation features** and a list of FeatureIds.
     ///
+    /// Returns [NonNegativeIdNum] if the value of the `id_num` parameter is >= 0.
     pub fn new(id_num: i64, feature_refs: &[FeatureId]) -> Result<Self, Error> {
         if id_num >= 0 {
             return Err(NonNegativeIdNum);
         }
-
         Ok(Self {
-            metadata: Metadata {
-                id_num,
-                version: 0,
-                changeset: None,
-                user_id: None,
-                user_name: None,
-                timestamp: None,
-                visible: true,
-            },
+            metadata: metadata_for_new_feature(id_num),
             tags: TagMap::new(),
             members: feature_refs
                 .iter()
@@ -262,32 +262,26 @@ impl Relation {
                 .collect(),
         })
     }
-
-    ///
-    pub fn add_tag(&mut self, key: OsmString, val: OsmString) {
-        self.tags.insert(key, val);
-    }
 }
 
-impl Identify for Relation {
-    fn get_id(&self) -> FeatureId {
+impl OsmFeature for Relation {
+    fn id(&self) -> FeatureId {
         FeatureId::Relation(self.metadata.id_num)
+    }
+
+    fn metadata(&self) -> &Metadata {
+        &self.metadata
     }
 }
 
 impl Tagged for Relation {
-    fn get_tags(&self) -> &TagMap {
+    fn tags(&self) -> &TagMap {
         &self.tags
     }
 
-    fn get_tags_mut(&mut self) -> &mut TagMap {
+    fn tags_mut(&mut self) -> &mut TagMap {
         &mut self.tags
     }
-}
-
-///
-pub fn features_to_ids<T: Identify>(features: &[T]) -> Vec<FeatureId> {
-    features.iter().map(Identify::get_id).collect()
 }
 
 // DataSet ///////////////////////////////////////
@@ -393,11 +387,11 @@ mod tests {
             Node::new(-2, I32LonLat::from_floats(-122.67, 45.53)).unwrap(),
             Node::new(-3, I32LonLat::from_floats(-122.67, 45.55)).unwrap(),
         ];
-        let way = Way::new(-1, nodes_to_ids(&nodes)).unwrap();
+        let way = Way::new(-1, nodes.iter().map(|n| n.metadata.id_num).collect()).unwrap();
         assert_eq!(way.nodes.len(), 3);
 
-        let mut ids = nodes.iter().map(|n| n.get_id()).collect::<Vec<FeatureId>>();
-        ids.push(FeatureId::Way(way.metadata.id_num));
+        let mut ids = nodes.iter().map(OsmFeature::id).collect::<Vec<FeatureId>>();
+        ids.push(way.id());
         let rel = Relation::new(-1, &ids).unwrap();
         assert_eq!(rel.members.len(), nodes.len() + 1);
     }
