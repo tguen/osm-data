@@ -1,4 +1,4 @@
-use crate::error::Error::TagTooLong;
+use crate::error::Error::TagTooLongError;
 
 use std::collections::HashMap;
 use std::collections::hash_map;
@@ -45,9 +45,17 @@ impl TryFrom<String> for OsmString {
 
     fn try_from(str: String) -> Result<Self, Self::Error> {
         if str.chars().count() > STRING_MAX_LENGTH {
-            return Err(TagTooLong);
+            return Err(TagTooLongError);
         }
         Ok(OsmString(str))
+    }
+}
+
+impl TryFrom<&str> for OsmString {
+    type Error = crate::error::Error;
+
+    fn try_from(str: &str) -> Result<Self, Self::Error> {
+        Self::try_from(str.to_string())
     }
 }
 
@@ -58,6 +66,12 @@ impl From<OsmString> for String {
 }
 
 impl<'a> From<&'a OsmString> for &'a String {
+    fn from(value: &'a OsmString) -> Self {
+        &value.0
+    }
+}
+
+impl<'a> From<&'a OsmString> for &'a str {
     fn from(value: &'a OsmString) -> Self {
         &value.0
     }

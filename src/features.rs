@@ -1,4 +1,3 @@
-use crate::error::Error::{self, NonNegativeIdNum};
 use crate::i32_geometry::I32LonLat;
 use crate::tags::*;
 use std::collections::HashMap;
@@ -118,15 +117,12 @@ impl Node {
     /// node features** and a coordinate.
     ///
     /// Returns [NonNegativeIdNum] if the value of the `id_num` parameter is >= 0.
-    pub fn new(id_num: i64, location: I32LonLat) -> Result<Self, Error> {
-        if id_num >= 0 {
-            return Err(NonNegativeIdNum);
-        }
-        Ok(Self {
+    pub fn new(id_num: i64, location: I32LonLat) -> Self {
+        Self {
             metadata: metadata_for_new_feature(id_num),
             tags: TagMap::new(),
             location,
-        })
+        }
     }
 }
 
@@ -182,15 +178,12 @@ impl Way {
     /// way features** and a list of node ids.
     ///
     /// Returns [NonNegativeIdNum] if the value of the `id_num` parameter is >= 0.
-    pub fn new(id_num: i64, nodes: Vec<i64>) -> Result<Self, Error> {
-        if id_num >= 0 {
-            return Err(NonNegativeIdNum);
-        }
-        Ok(Self {
+    pub fn new(id_num: i64, nodes: Vec<i64>) -> Self {
+        Self {
             metadata: metadata_for_new_feature(id_num),
             tags: TagMap::new(),
             nodes,
-        })
+        }
     }
 }
 
@@ -246,21 +239,16 @@ impl Relation {
     }
 
     /// Create a new relation using a **negative** id number that is **unique
-    /// among relation features** and a list of FeatureIds.
+    /// among relation features** and a list of FeatureIds paired with `role`
+    /// strings.
     ///
     /// Returns [NonNegativeIdNum] if the value of the `id_num` parameter is >= 0.
-    pub fn new(id_num: i64, feature_refs: &[FeatureId]) -> Result<Self, Error> {
-        if id_num >= 0 {
-            return Err(NonNegativeIdNum);
-        }
-        Ok(Self {
+    pub fn new(id_num: i64, members: Vec<(OsmString, FeatureId)>) -> Self {
+        Self {
             metadata: metadata_for_new_feature(id_num),
             tags: TagMap::new(),
-            members: feature_refs
-                .iter()
-                .map(|&feat_ref| (OsmString::new(), feat_ref))
-                .collect(),
-        })
+            members,
+        }
     }
 }
 
@@ -284,6 +272,20 @@ impl Tagged for Relation {
     }
 }
 
+//
+
+/// Enables converting members of a relation from ids to references if they are
+/// in the data set.
+pub enum FeatureReference<'a> {
+    Node(&'a Node),
+    Way(&'a Way),
+    Relation(&'a Relation),
+    Missing(FeatureId),
+}
+
+/// A list of relation member references with roles.
+pub type MemberRefList<'a> = Vec<(FeatureReference<'a>, OsmString)>;
+
 // DataSet ///////////////////////////////////////
 
 // TODO R* tree? Will it work with ways/rels that don't contain geometry?
@@ -301,61 +303,35 @@ pub struct DataSet {
     pub rels: HashMap<i64, Relation>,
 }
 
-// FIXME confusing
-#[derive(Debug, Default)]
-pub struct RelationMemberSet<'a> {
-    /// Maps a node id number from r.members to a tuple comprised of a role
-    /// string and an Option which contains a reference to the corresponding
-    /// node object in this data set, if present.
-    pub nodes: HashMap<i64, (OsmString, Option<&'a Node>)>,
-
-    /// Maps a way id number from r.members to a tuple comprised of a role
-    /// string and an Option which contains a reference to the corresponding
-    /// way object in this data set, if present.
-    pub ways: HashMap<i64, (OsmString, Option<&'a Way>)>,
-
-    /// Maps a relation id number from r.members to a tuple comprised of a role
-    /// string and an Option which contains a reference to the corresponding
-    /// relation object in this data set, if present.
-    pub rels: HashMap<i64, (OsmString, Option<&'a Relation>)>,
-}
-
 impl DataSet {
-    ///
-    pub fn get_geometry_for_way(&self, w: &Way) -> HashMap<i64, Option<I32LonLat>> {
-        w.nodes
-            .iter()
-            .map(|&id| {
-                let Some(node) = self.nodes.get(&id) else {
-                    return (id, None);
-                };
-                (id, Some(node.location))
-            })
-            .collect()
-    }
-
-    ///
-    pub fn get_members_for_relation<'a>(&'a self, rel: &Relation) -> RelationMemberSet<'a> {
-        let mut members = RelationMemberSet::default();
+    /// Get a list of references to the members of a relation paired with their role.
+    pub fn get_members_for_relation<'a>(&'a self, rel: &Relation) -> MemberRefList<'a> {
+        let mut members = MemberRefList::default();
 
         for (role, feature_id) in &rel.members {
             let role = role.to_owned();
-            match feature_id {
-                FeatureId::Node(id) => {
-                    let node = self.nodes.get(id);
-                    members.nodes.insert(*id, (role, node));
-                }
-                FeatureId::Way(id) => {
-                    let way = self.ways.get(id);
-                    members.ways.insert(*id, (role, way));
-                }
-                FeatureId::Relation(id) => {
-                    let rel = self.rels.get(id);
-                    members.rels.insert(*id, (role, rel));
-                }
-            }
+            let feat_ref = self.find(*feature_id);
+            members.push((feat_ref, role));
         }
         members
+    }
+
+    /// Get a reference to the feature with the specified id, if present.
+    pub fn find<'a>(&'a self, feature_id: FeatureId) -> FeatureReference<'a> {
+        match feature_id {
+            FeatureId::Node(id) => match self.nodes.get(&id) {
+                Some(node) => FeatureReference::Node(node),
+                None => FeatureReference::Missing(feature_id),
+            },
+            FeatureId::Way(id) => match self.ways.get(&id) {
+                Some(way) => FeatureReference::Way(way),
+                None => FeatureReference::Missing(feature_id),
+            },
+            FeatureId::Relation(id) => match self.rels.get(&id) {
+                Some(rel) => FeatureReference::Relation(rel),
+                None => FeatureReference::Missing(feature_id),
+            },
+        }
     }
 }
 
@@ -375,24 +351,21 @@ mod tests {
     }
 
     #[test]
-    fn new_positive_id() {
-        let n = Node::new(1, I32LonLat::from_ints(0, 0));
-        assert!(n.is_err());
-    }
-
-    #[test]
     fn create() {
         let nodes = vec![
-            Node::new(-1, I32LonLat::from_ints(-122_6700000, 45_5200000)).unwrap(),
-            Node::new(-2, I32LonLat::from_floats(-122.67, 45.53)).unwrap(),
-            Node::new(-3, I32LonLat::from_floats(-122.67, 45.55)).unwrap(),
+            Node::new(1, I32LonLat::from_ints(-122_6700000, 45_5200000)),
+            Node::new(2, I32LonLat::from_floats(-122.67, 45.53)),
+            Node::new(3, I32LonLat::from_floats(-122.67, 45.55)),
         ];
-        let way = Way::new(-1, nodes.iter().map(|n| n.metadata.id_num).collect()).unwrap();
+        let way = Way::new(1, nodes.iter().map(|n| n.metadata.id_num).collect());
         assert_eq!(way.nodes.len(), 3);
 
-        let mut ids = nodes.iter().map(OsmFeature::id).collect::<Vec<FeatureId>>();
-        ids.push(way.id());
-        let rel = Relation::new(-1, &ids).unwrap();
+        let mut ids = nodes
+            .iter()
+            .map(|n| (OsmString::new(), n.id()))
+            .collect::<Vec<(OsmString, FeatureId)>>();
+        ids.push((OsmString::new(), way.id()));
+        let rel = Relation::new(-1, ids);
         assert_eq!(rel.members.len(), nodes.len() + 1);
     }
 
