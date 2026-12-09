@@ -96,7 +96,8 @@ pub struct Node {
 
     tags: TagMap,
 
-    ///
+    /// A coordinate using i32 longitude and latitude values which represent
+    /// degrees divided by 1e7.
     pub location: I32LonLat,
 }
 
@@ -113,10 +114,8 @@ impl Node {
         }
     }
 
-    /// Create a new node using a **negative** id number that is **unique among
-    /// node features** and a coordinate.
-    ///
-    /// Returns [NonNegativeIdNum] if the value of the `id_num` parameter is >= 0.
+    /// Create a new node using an id number that is **unique among node
+    /// features** and a coordinate.
     pub fn new(id_num: i64, location: I32LonLat) -> Self {
         Self {
             metadata: metadata_for_new_feature(id_num),
@@ -174,10 +173,8 @@ impl Way {
         }
     }
 
-    /// Create a new way using a **negative** id number that is **unique among
-    /// way features** and a list of node ids.
-    ///
-    /// Returns [NonNegativeIdNum] if the value of the `id_num` parameter is >= 0.
+    /// Create a new way using an id number that is **unique among way
+    /// features** and a list of node ids.
     pub fn new(id_num: i64, nodes: Vec<i64>) -> Self {
         Self {
             metadata: metadata_for_new_feature(id_num),
@@ -238,11 +235,8 @@ impl Relation {
         }
     }
 
-    /// Create a new relation using a **negative** id number that is **unique
-    /// among relation features** and a list of FeatureIds paired with `role`
-    /// strings.
-    ///
-    /// Returns [NonNegativeIdNum] if the value of the `id_num` parameter is >= 0.
+    /// Create a new relation using an id number that is **unique among relation
+    /// features** and a list of FeatureIds paired with `role` strings.
     pub fn new(id_num: i64, members: Vec<(OsmString, FeatureId)>) -> Self {
         Self {
             metadata: metadata_for_new_feature(id_num),
@@ -283,7 +277,7 @@ pub enum FeatureReference<'a> {
     Missing(FeatureId),
 }
 
-///
+/// A [FeatureReference] paired with a `role` [OsmString].
 pub struct MemberRef<'a> {
     /// A reference to another feature.
     pub feature_ref: FeatureReference<'a>,

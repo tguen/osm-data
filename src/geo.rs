@@ -12,19 +12,20 @@ use geo::{
 // NOTE: this file uses f64 coordinates, not i32 as in other files.
 
 impl I32LonLat {
-    ///
+    /// Get a coordinate using f64 degrees of longitude and latitude.
     pub fn as_degree_coord(&self) -> Coord<f64> {
         Coord::from(self.to_floats())
     }
 }
 
 impl Node {
-    ///
+    /// Get a [Point] OGC geometry with a coordinate using f64 degrees of
+    /// longitude and latitude.
     pub fn as_point(&self) -> Point {
         Point::from(self.location.to_floats())
     }
 
-    ///
+    /// Get a coordinate using f64 degrees of longitude and latitude.
     pub fn as_degree_coord(&self) -> Coord<f64> {
         Coord::from(self.location.to_floats())
     }
@@ -32,7 +33,8 @@ impl Node {
 
 //
 
-///
+/// Attempt to convert a [Way] into a [LineString]. Returns an error if any nodes
+/// it refers to are missing.
 pub fn try_way_as_line_string(ds: &DataSet, way: &Way) -> Result<LineString, Error> {
     let mut coordinates = vec![];
     for node_id in &way.nodes {
@@ -44,18 +46,9 @@ pub fn try_way_as_line_string(ds: &DataSet, way: &Way) -> Result<LineString, Err
     Ok(LineString::new(coordinates))
 }
 
-///
-#[derive(Clone, Debug, PartialEq)]
-pub enum ToPolygonResult {
-    Err(Error),
-    Polygon(Polygon),
-    MultiPolygon(MultiPolygon),
-}
-use ToPolygonResult as ToPoly;
-
-/// Attempt to convert a [Way] into a [Polygon]. Returns an error if its nodes
-/// are missing, if there are less than 3 nodes, or if the first and last nodes
-/// are different.
+/// Attempt to convert a [Way] into a [Polygon]. Returns an error if any nodes
+/// it refers to are missing, if there are less than 3 nodes, or if the first
+/// and last nodes are different.
 pub fn try_way_as_polygon(ds: &DataSet, way: &Way) -> Result<Polygon, Error> {
     let mut nodes = vec![];
     for node_id in &way.nodes {
@@ -78,10 +71,19 @@ pub fn try_way_as_polygon(ds: &DataSet, way: &Way) -> Result<Polygon, Error> {
     Ok(poly)
 }
 
+/// Enables functions to produce either a [Polygon] or a [MultiPolygon].
+#[derive(Clone, Debug, PartialEq)]
+pub enum ToPolygonResult {
+    Err(Error),
+    Polygon(Polygon),
+    MultiPolygon(MultiPolygon),
+}
+use ToPolygonResult as ToPoly;
+
 /// Attempt to convert a [Relation] into a [Polygon] or [MultiPolygon].
 /// Ignores ways with roles other than "outer" or "inner". Returns an error if
-/// the type=multipolygon tag is not present, if non-way members exist, or if
-/// ways or their nodes are missing or ways are out of order.
+/// the `type`=`multipolygon` tag is not present, if non-way members exist, if
+/// ways or their nodes are missing, or ways are out of order.
 pub fn try_mp_relation_as_area(ds: &DataSet, rel: &Relation) -> ToPolygonResult {
     // require tag: type=multipolygon
     {
@@ -95,10 +97,9 @@ pub fn try_mp_relation_as_area(ds: &DataSet, rel: &Relation) -> ToPolygonResult 
 
     // require only way members
     {
-        let has_non_way = members.iter().any(|member| match member.feature_ref {
-            FeatureReference::Way(_) => false,
-            _ => true,
-        });
+        let has_non_way = members
+            .iter()
+            .any(|member| !matches!(member.feature_ref, FeatureReference::Way(_)));
         if has_non_way {
             return ToPoly::Err(OgcConvertError("has non-way members".into()));
         }
@@ -194,7 +195,7 @@ fn merge_ways_to_lines<'a>(ds: &'a DataSet, ways: &Vec<&'a Way>) -> Result<Vec<L
         let mut node_list = vec![];
         for node_id in &way.nodes {
             // ensure node is not missing
-            let Some(node) = ds.nodes.get(&node_id) else {
+            let Some(node) = ds.nodes.get(node_id) else {
                 return Err(OgcConvertError("missing node".into()));
             };
             node_list.push(node);
