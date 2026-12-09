@@ -183,6 +183,13 @@ impl Way {
             nodes,
         }
     }
+
+    /// Returns true if it contains at least 4 node ids and the first is equal
+    /// to the last, else false.
+    pub fn is_closed(&self) -> bool {
+        let size = self.nodes.len();
+        size > 3 && self.nodes[0] == self.nodes[size - 1]
+    }
 }
 
 impl OsmFeature for Way {
@@ -219,6 +226,13 @@ pub struct Member {
 }
 
 impl Member {
+    pub fn without_role(feature_id: FeatureId) -> Self {
+        Self {
+            feature_id,
+            role: OsmString::new(),
+        }
+    }
+
     pub fn from(feature_id: FeatureId, role: OsmString) -> Self {
         Self { feature_id, role }
     }
@@ -407,15 +421,19 @@ mod tests {
             Node::new(2, I32LonLat::from_floats(-122.67, 45.53)),
             Node::new(3, I32LonLat::from_floats(-122.67, 45.55)),
         ];
-        let way = Way::new(1, nodes.iter().map(|n| n.metadata.id_num).collect());
+        let way = Way::new(1, vec![1, 2, 3]);
         assert_eq!(way.nodes.len(), 3);
 
-        let mut ids = nodes
-            .iter()
-            .map(|n| Member::from(n.id(), OsmString::new()))
-            .collect::<Vec<Member>>();
-        ids.push(Member::from(way.id(), OsmString::new()));
-        let rel = Relation::new(-1, ids);
+        let Ok(node_role) = OsmString::try_from("node") else {
+            panic!()
+        };
+        let members = vec![
+            Member::from(nodes[0].id(), node_role.clone()),
+            Member::from(nodes[1].id(), node_role.clone()),
+            Member::from(nodes[2].id(), node_role.clone()),
+            Member::without_role(way.id()),
+        ];
+        let rel = Relation::new(1, members);
         assert_eq!(rel.members.len(), nodes.len() + 1);
     }
 

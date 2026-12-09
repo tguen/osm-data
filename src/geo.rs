@@ -1,11 +1,11 @@
 use crate::{
-    error::Error::{self, OgcConvertError},
+    error::Error::{self, MissingFeatureError, OgcConvertError},
     features::*,
     i32_geometry::*,
     tags::*,
 };
 use geo::{
-    Contains, Coord, LineString, MultiPolygon, Point, Polygon,
+    Contains, Coord, Geometry, GeometryCollection, LineString, MultiPolygon, Point, Polygon,
     algorithm::orient::{Direction, Orient},
 };
 
@@ -44,17 +44,11 @@ pub fn try_way_as_line_string(ds: &DataSet, way: &Way) -> Result<LineString, Err
 /// it refers to are missing, if there are less than 3 nodes, or if the first
 /// and last nodes are different.
 pub fn try_way_as_polygon(ds: &DataSet, way: &Way) -> Result<Polygon, Error> {
-    let nodes = ds.get_all_nodes_for_way(way)?;
-    if nodes.len() < 3 {
-        return Err(OgcConvertError("less than 3 coordinates".into()));
-    }
-    let first = &nodes[0];
-    let last = &nodes[nodes.len() - 1];
-    if first.metadata().id_num != last.metadata().id_num {
+    if !way.is_closed() {
         return Err(OgcConvertError("way is not closed".into()));
     }
-    let line = LineString::new(nodes.iter().map(|&n| n.as_degree_coord()).collect());
-    let poly = Polygon::new(line, vec![]);
+    let coordinates = ds.map_all_nodes_for_way(way, |n| n.as_degree_coord())?;
+    let poly = Polygon::new(LineString::new(coordinates), vec![]);
     poly.orient(Direction::Default);
     Ok(poly)
 }
@@ -221,6 +215,49 @@ fn merge_ways_to_lines<'a>(ds: &'a DataSet, ways: &Vec<&'a Way>) -> Result<Vec<L
         return Err(OgcConvertError("found unclosed ring".into()));
     }
     Ok(rings)
+}
+
+/// Attempt to convert a [Relation] into a [GeometryCollection]. Returns an
+/// error if any members are missing or fail to convert into geometries.
+pub fn try_rel_to_collection(ds: &DataSet, rel: &Relation) -> Result<GeometryCollection, Error> {
+    let members = ds.get_members_for_relation(rel);
+    let mut geom: Vec<Geometry> = vec![];
+    for member in members {
+        match member.feature_ref {
+            FeatureReference::Missing(_) => return Err(MissingFeatureError),
+            FeatureReference::Node(node) => {
+                geom.push(Geometry::Point(node.as_point()));
+            }
+            FeatureReference::Way(way) => {
+                let result = try_way_as_polygon(ds, way);
+                match result {
+                    Ok(poly) => {
+                        geom.push(Geometry::Polygon(poly));
+                    }
+                    _ => {
+                        let line = try_way_as_line_string(ds, way)?;
+                        geom.push(Geometry::LineString(line));
+                    }
+                }
+            }
+            FeatureReference::Relation(rel) => {
+                let result = try_mp_relation_as_area(ds, rel);
+                match result {
+                    ToPolygonResult::Polygon(poly) => {
+                        geom.push(Geometry::Polygon(poly));
+                    }
+                    ToPolygonResult::MultiPolygon(mp) => {
+                        geom.push(Geometry::MultiPolygon(mp));
+                    }
+                    _ => {
+                        let gc = try_rel_to_collection(ds, rel)?;
+                        geom.push(Geometry::GeometryCollection(gc));
+                    }
+                };
+            }
+        }
+    }
+    Ok(GeometryCollection::new_from(geom))
 }
 
 //
@@ -495,6 +532,67 @@ mod tests {
 
     #[test]
     fn rel_to_geom_collection() {
-        todo!()
+        let mut ds = DataSet::default();
+        make_nodes(
+            &mut ds,
+            &[
+                (1, (-122.685, 45.511)), // line
+                (2, (-122.686, 45.512)), // line
+                (3, (-122.687, 45.513)), // line
+                (4, (-122.700, 45.500)), // outer
+                (5, (-122.720, 45.500)), // outer
+                (6, (-122.710, 45.520)), // outer
+                (7, (-122.705, 45.505)), // inner
+                (8, (-122.715, 45.505)), // inner
+                (9, (-122.707, 45.515)), // inner
+                (10, (-122.679, 45.518)),
+            ],
+        );
+        make_ways(
+            &mut ds,
+            &[(1, &[1, 2, 3]), (2, &[4, 5, 6, 4]), (3, &[7, 8, 9, 7])],
+        );
+
+        let outer_role = OsmString::assert_from("outer");
+        let inner_role = OsmString::assert_from("inner");
+        let mut mp_rel = Relation::new(
+            1,
+            vec![
+                Member::from(FeatureId::Way(2), outer_role),
+                Member::from(FeatureId::Way(3), inner_role),
+            ],
+        );
+        mp_rel.tags_mut().insert(
+            OsmString::assert_from("type"),
+            OsmString::assert_from("multipolygon"),
+        );
+        ds.rels.insert(1, mp_rel);
+
+        let coll_rel = Relation::new(
+            2,
+            vec![
+                Member::without_role(FeatureId::Node(10)),
+                Member::without_role(FeatureId::Way(1)),
+                Member::without_role(FeatureId::Relation(1)),
+            ],
+        );
+
+        let geom_coll = match try_rel_to_collection(&ds, &coll_rel) {
+            Ok(gc) => gc,
+            Err(e) => panic!("{}", e),
+        };
+        assert_eq!(
+            dbg!(geom_coll),
+            wkt! {
+                GEOMETRYCOLLECTION(
+                    POINT(-122.679 45.518),
+                    LINESTRING(-122.685 45.511, -122.686 45.512, -122.687 45.513),
+                    POLYGON(
+                        (-122.700 45.500, -122.720 45.500, -122.710 45.520, -122.700 45.500),
+                        (-122.705 45.505, -122.715 45.505, -122.707 45.515, -122.705 45.505)
+                    )
+                )
+            }
+        );
     }
 }
