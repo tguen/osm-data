@@ -206,6 +206,23 @@ impl Tagged for Way {
 
 // Relation //////////////////////////////////////
 
+//
+#[derive(Clone, Debug)]
+pub struct Member {
+    /// An identifier for another feature.
+    pub feature_id: FeatureId,
+
+    /// A string that indicates the feature's role within the relation. The
+    /// content depends on the value of the relation's `type` tag.
+    pub role: OsmString,
+}
+
+impl Member {
+    pub fn from(feature_id: FeatureId, role: OsmString) -> Self {
+        Self { feature_id, role }
+    }
+}
+
 /// An OSM feature containing a list of other features, each paired with a
 /// `role` string. It should have a tag with `type` key.
 ///
@@ -218,7 +235,7 @@ pub struct Relation {
 
     // TODO max 32000, /api/0.6/capabilities
     // TODO don't allow self-reference
-    pub members: Vec<(OsmString, FeatureId)>,
+    pub members: Vec<Member>,
 }
 
 impl Relation {
@@ -227,7 +244,7 @@ impl Relation {
     ///
     /// This function is intended for creating features from a complete set of
     /// data, i.e. data from the database via the API.
-    pub fn from(metadata: Metadata, tags: TagMap, members: Vec<(OsmString, FeatureId)>) -> Self {
+    pub fn from(metadata: Metadata, tags: TagMap, members: Vec<Member>) -> Self {
         Self {
             metadata,
             tags,
@@ -237,7 +254,7 @@ impl Relation {
 
     /// Create a new relation using an id number that is **unique among relation
     /// features** and a list of FeatureIds paired with `role` strings.
-    pub fn new(id_num: i64, members: Vec<(OsmString, FeatureId)>) -> Self {
+    pub fn new(id_num: i64, members: Vec<Member>) -> Self {
         Self {
             metadata: metadata_for_new_feature(id_num),
             tags: TagMap::new(),
@@ -287,6 +304,12 @@ pub struct MemberRef<'a> {
     pub role: OsmString,
 }
 
+impl<'a> MemberRef<'a> {
+    pub fn from(feature_ref: FeatureReference<'a>, role: OsmString) -> Self {
+        Self { feature_ref, role }
+    }
+}
+
 // DataSet ///////////////////////////////////////
 
 // TODO R* tree? Will it work with ways/rels that don't contain geometry?
@@ -308,11 +331,11 @@ impl DataSet {
     /// Get a list of references to the members of a relation paired with their role.
     pub fn get_members_for_relation<'a>(&'a self, rel: &Relation) -> Vec<MemberRef<'a>> {
         let mut members = vec![];
-
-        for (role, feature_id) in &rel.members {
-            let role = role.to_owned();
-            let feature_ref = self.find(*feature_id);
-            members.push(MemberRef { feature_ref, role });
+        for member in &rel.members {
+            members.push(MemberRef::from(
+                self.find(member.feature_id),
+                member.role.to_owned(),
+            ));
         }
         members
     }
@@ -363,9 +386,9 @@ mod tests {
 
         let mut ids = nodes
             .iter()
-            .map(|n| (OsmString::new(), n.id()))
-            .collect::<Vec<(OsmString, FeatureId)>>();
-        ids.push((OsmString::new(), way.id()));
+            .map(|n| Member::from(n.id(), OsmString::new()))
+            .collect::<Vec<Member>>();
+        ids.push(Member::from(way.id(), OsmString::new()));
         let rel = Relation::new(-1, ids);
         assert_eq!(rel.members.len(), nodes.len() + 1);
     }

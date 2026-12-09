@@ -344,10 +344,10 @@ mod tests {
         let mut mp = Relation::new(
             -1,
             vec![
-                (outer_role.clone(), FeatureId::Way(-1)),
-                (outer_role.clone(), FeatureId::Way(-2)),
-                (outer_role.clone(), FeatureId::Way(-3)),
-                (outer_role.clone(), FeatureId::Way(-4)),
+                Member::from(FeatureId::Way(-1), outer_role.clone()),
+                Member::from(FeatureId::Way(-2), outer_role.clone()),
+                Member::from(FeatureId::Way(-3), outer_role.clone()),
+                Member::from(FeatureId::Way(-4), outer_role.clone()),
             ],
         );
         mp.tags_mut().insert(
@@ -403,12 +403,12 @@ mod tests {
         let mut mp = Relation::new(
             -1,
             vec![
-                (outer_role.clone(), FeatureId::Way(-1)),
-                (outer_role.clone(), FeatureId::Way(-2)),
-                (inner_role.clone(), FeatureId::Way(-3)),
-                (inner_role.clone(), FeatureId::Way(-4)),
-                (inner_role.clone(), FeatureId::Way(-5)),
-                (inner_role.clone(), FeatureId::Way(-6)),
+                Member::from(FeatureId::Way(-1), outer_role.clone()),
+                Member::from(FeatureId::Way(-2), outer_role.clone()),
+                Member::from(FeatureId::Way(-3), inner_role.clone()),
+                Member::from(FeatureId::Way(-4), inner_role.clone()),
+                Member::from(FeatureId::Way(-5), inner_role.clone()),
+                Member::from(FeatureId::Way(-6), inner_role.clone()),
             ],
         );
         mp.tags_mut().insert(
@@ -473,10 +473,10 @@ mod tests {
         let mut rel = Relation::new(
             -1,
             vec![
-                (outer_role.clone(), FeatureId::Way(1)),
-                (inner_role.clone(), FeatureId::Way(2)),
-                (outer_role.clone(), FeatureId::Way(3)),
-                (inner_role.clone(), FeatureId::Way(4)),
+                Member::from(FeatureId::Way(1), outer_role.clone()),
+                Member::from(FeatureId::Way(2), inner_role.clone()),
+                Member::from(FeatureId::Way(3), outer_role.clone()),
+                Member::from(FeatureId::Way(4), inner_role.clone()),
             ],
         );
         rel.tags_mut().insert(

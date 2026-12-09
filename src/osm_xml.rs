@@ -318,7 +318,7 @@ fn get_node_ref(attrs: &HashMap<String, String>) -> Result<i64, Error> {
     Ok(node_id)
 }
 
-fn get_member(attrs: &HashMap<String, String>) -> Result<(OsmString, FeatureId), Error> {
+fn get_member(attrs: &HashMap<String, String>) -> Result<Member, Error> {
     let t = attrs.get(ATTR_TYPE);
     let id = attrs.get(ATTR_REF);
     let role = attrs.get(ATTR_ROLE);
@@ -337,7 +337,7 @@ fn get_member(attrs: &HashMap<String, String>) -> Result<(OsmString, FeatureId),
             )));
         }
     };
-    let feat_id = match t.as_str() {
+    let feature_id = match t.as_str() {
         ELEM_NODE => FeatureId::Node(id),
         ELEM_WAY => FeatureId::Way(id),
         ELEM_RELATION => FeatureId::Relation(id),
@@ -348,7 +348,7 @@ fn get_member(attrs: &HashMap<String, String>) -> Result<(OsmString, FeatureId),
             )));
         }
     };
-    Ok((OsmString::assert_from(role), feat_id))
+    Ok(Member::from(feature_id, OsmString::assert_from(role))) // FIXME
 }
 
 fn add_tag(
@@ -491,8 +491,8 @@ fn write_way(way: &Way, mut out: &mut dyn Write) -> Result<(), io::Error> {
 fn write_relation(rel: &Relation, mut out: &mut dyn Write) -> Result<(), io::Error> {
     let attrs = metadata_attrs(rel.metadata());
     out.write_all(format!("<{}{}>\n", ELEM_RELATION, attrs).as_bytes())?;
-    for (role, feature_id) in &rel.members {
-        write_rel_member(role, feature_id, out)?;
+    for member in &rel.members {
+        write_rel_member(member, out)?;
     }
     for (key, val) in rel.tags() {
         write_tag(key, val, &mut out)?;
@@ -513,12 +513,8 @@ fn write_way_node(id_num: &i64, out: &mut dyn Write) -> Result<(), io::Error> {
     Ok(())
 }
 
-fn write_rel_member(
-    role: &OsmString,
-    feature_id: &FeatureId,
-    out: &mut dyn Write,
-) -> Result<(), io::Error> {
-    let (type_str, id) = match feature_id {
+fn write_rel_member(member: &Member, out: &mut dyn Write) -> Result<(), io::Error> {
+    let (type_str, id) = match member.feature_id {
         FeatureId::Node(id) => (ELEM_NODE, id),
         FeatureId::Way(id) => (ELEM_WAY, id),
         FeatureId::Relation(id) => (ELEM_RELATION, id),
@@ -529,7 +525,7 @@ fn write_rel_member(
             ELEM_MEMBER,
             attr_to_string(ATTR_TYPE, &type_str.to_string()),
             attr_to_string(ATTR_REF, &id.to_string()),
-            attr_to_string(ATTR_ROLE, role.into()),
+            attr_to_string(ATTR_ROLE, &member.role.to_string()),
         )
         .as_bytes(),
     )?;
