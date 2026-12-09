@@ -435,7 +435,85 @@ mod tests {
 
     #[test]
     fn rel_to_multipolygon() {
-        todo!()
+        let mut ds = DataSet::default();
+        make_nodes(
+            &mut ds,
+            &[
+                (1, (1., 0.)),
+                (2, (4., 0.)),
+                (3, (4., 3.)),
+                (4, (1., 3.)),
+                (5, (2., 1.)),
+                (6, (2., 2.)),
+                (7, (3., 2.)),
+                (8, (3., 1.)),
+                (9, (-1., 0.)),
+                (10, (-4., 0.)),
+                (11, (-4., 3.)),
+                (12, (-1., 3.)),
+                (13, (-2., 1.)),
+                (14, (-2., 2.)),
+                (15, (-3., 2.)),
+                (16, (-3., 1.)),
+            ],
+        );
+        make_ways(
+            &mut ds,
+            &[
+                (1, &[1, 2, 3, 4, 1]),
+                (2, &[5, 6, 7, 8, 5]),
+                (3, &[9, 10, 11, 12, 9]),
+                (4, &[13, 14, 15, 16, 13]),
+            ],
+        );
+
+        let outer_role = OsmString::assert_from("outer");
+        let inner_role = OsmString::assert_from("inner");
+        let mut rel = Relation::new(
+            -1,
+            vec![
+                (outer_role.clone(), FeatureId::Way(1)),
+                (inner_role.clone(), FeatureId::Way(2)),
+                (outer_role.clone(), FeatureId::Way(3)),
+                (inner_role.clone(), FeatureId::Way(4)),
+            ],
+        );
+        rel.tags_mut().insert(
+            OsmString::assert_from("type"),
+            OsmString::assert_from("multipolygon"),
+        );
+
+        let mp = match dbg!(try_mp_relation_as_area(&ds, &rel)) {
+            ToPolygonResult::Polygon(_) => {
+                panic!("returned polygon")
+            }
+            ToPolygonResult::MultiPolygon(mp) => mp,
+            ToPolygonResult::Err(e) => {
+                panic!("{}", e)
+            }
+        };
+        assert_ne!(
+            mp,
+            wkt! {
+                MULTIPOLYGON((
+                    (1. 0., 4. 0., 4. 3., 1. 3., 1. 0.)
+                ), (
+                    (-1. 0., -4. 0., -4. 3., -1. 3., -1. 0.)
+                ))
+            }
+        );
+        assert_eq!(
+            mp,
+            wkt! {
+                MULTIPOLYGON((
+                    (1. 0., 4. 0., 4. 3., 1. 3., 1. 0.),
+                    (2. 1., 2. 2., 3. 2., 3. 1., 2. 1.)
+                ), (
+                    (-1. 0., -4. 0., -4. 3., -1. 3., -1. 0.),
+                    (-2. 1., -2. 2., -3. 2., -3. 1., -2. 1.)
+                ))
+            }
+        );
     }
 
     #[test]
