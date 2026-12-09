@@ -36,13 +36,7 @@ impl Node {
 /// Attempt to convert a [Way] into a [LineString]. Returns an error if any nodes
 /// it refers to are missing.
 pub fn try_way_as_line_string(ds: &DataSet, way: &Way) -> Result<LineString, Error> {
-    let mut coordinates = vec![];
-    for node_id in &way.nodes {
-        let Some(node) = ds.nodes.get(node_id) else {
-            return Err(OgcConvertError("data set is misssing a node".into()));
-        };
-        coordinates.push(node.as_degree_coord());
-    }
+    let coordinates = ds.map_all_nodes_for_way(way, |n| n.as_degree_coord())?;
     Ok(LineString::new(coordinates))
 }
 
@@ -50,13 +44,7 @@ pub fn try_way_as_line_string(ds: &DataSet, way: &Way) -> Result<LineString, Err
 /// it refers to are missing, if there are less than 3 nodes, or if the first
 /// and last nodes are different.
 pub fn try_way_as_polygon(ds: &DataSet, way: &Way) -> Result<Polygon, Error> {
-    let mut nodes = vec![];
-    for node_id in &way.nodes {
-        let Some(node) = ds.nodes.get(node_id) else {
-            return Err(OgcConvertError("data set is misssing a node".into()));
-        };
-        nodes.push(node);
-    }
+    let nodes = ds.get_all_nodes_for_way(way)?;
     if nodes.len() < 3 {
         return Err(OgcConvertError("less than 3 coordinates".into()));
     }
@@ -188,22 +176,12 @@ fn filter_ways_by_role<'a>(
 /// NOTE: This function does not allow incomplete geometry, i.e. all ways and
 /// all nodes that they reference must exist in the dataset.
 fn merge_ways_to_lines<'a>(ds: &'a DataSet, ways: &Vec<&'a Way>) -> Result<Vec<LineString>, Error> {
-    // get nodes from each way
-    let mut node_lists: Vec<Vec<&Node>> = vec![];
-    for way in ways {
-        // get nodes for each id in way
-        let mut node_list = vec![];
-        for node_id in &way.nodes {
-            // ensure node is not missing
-            let Some(node) = ds.nodes.get(node_id) else {
-                return Err(OgcConvertError("missing node".into()));
-            };
-            node_list.push(node);
-        }
-        node_lists.push(node_list);
+    if ways.is_empty() {
+        return Err(OgcConvertError("no ways in list".into()));
     }
-    if node_lists.is_empty() {
-        return Err(OgcConvertError("no node lists".into()));
+    let mut node_lists = vec![];
+    for way in ways {
+        node_lists.push(ds.get_all_nodes_for_way(way)?);
     }
 
     // merge
@@ -240,9 +218,7 @@ fn merge_ways_to_lines<'a>(ds: &'a DataSet, ways: &Vec<&'a Way>) -> Result<Vec<L
         }
     }
     if !ring.is_empty() {
-        return Err(OgcConvertError(
-            "ring is not empty on merging finished".into(),
-        ));
+        return Err(OgcConvertError("found unclosed ring".into()));
     }
     Ok(rings)
 }

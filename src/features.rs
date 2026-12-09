@@ -1,3 +1,4 @@
+use crate::error::Error::{self, MissingFeatureError};
 use crate::i32_geometry::I32LonLat;
 use crate::tags::*;
 use std::collections::HashMap;
@@ -328,6 +329,31 @@ pub struct DataSet {
 }
 
 impl DataSet {
+    /// Get a list of references to the nodes within a way.
+    ///
+    /// Returns an error if any of the nodes are missing.
+    pub fn get_all_nodes_for_way(&self, way: &Way) -> Result<Vec<&Node>, Error> {
+        self.map_all_nodes_for_way(way, |n| n)
+    }
+
+    /// Get a list of references to the nodes within a way and apply a mapping
+    /// function to them.
+    ///
+    /// Returns an error if any of the nodes are missing.
+    pub fn map_all_nodes_for_way<'a, T, F>(&'a self, way: &Way, func: F) -> Result<Vec<T>, Error>
+    where
+        F: Fn(&'a Node) -> T,
+    {
+        let mut mapped: Vec<T> = vec![];
+        for node_id in &way.nodes {
+            let Some(node) = self.nodes.get(node_id) else {
+                return Err(MissingFeatureError);
+            };
+            mapped.push(func(node));
+        }
+        Ok(mapped)
+    }
+
     /// Get a list of references to the members of a relation paired with their role.
     pub fn get_members_for_relation<'a>(&'a self, rel: &Relation) -> Vec<MemberRef<'a>> {
         let mut members = vec![];
