@@ -283,8 +283,15 @@ pub enum FeatureReference<'a> {
     Missing(FeatureId),
 }
 
-/// A list of relation member references with roles.
-pub type MemberRefList<'a> = Vec<(FeatureReference<'a>, OsmString)>;
+///
+pub struct MemberRef<'a> {
+    /// A reference to another feature.
+    pub feature_ref: FeatureReference<'a>,
+
+    /// A string that indicates the feature's role within the relation. The
+    /// content depends on the value of the relation's `type` tag.
+    pub role: OsmString,
+}
 
 // DataSet ///////////////////////////////////////
 
@@ -305,13 +312,13 @@ pub struct DataSet {
 
 impl DataSet {
     /// Get a list of references to the members of a relation paired with their role.
-    pub fn get_members_for_relation<'a>(&'a self, rel: &Relation) -> MemberRefList<'a> {
-        let mut members = MemberRefList::default();
+    pub fn get_members_for_relation<'a>(&'a self, rel: &Relation) -> Vec<MemberRef<'a>> {
+        let mut members = vec![];
 
         for (role, feature_id) in &rel.members {
             let role = role.to_owned();
-            let feat_ref = self.find(*feature_id);
-            members.push((feat_ref, role));
+            let feature_ref = self.find(*feature_id);
+            members.push(MemberRef { feature_ref, role });
         }
         members
     }
