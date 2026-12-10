@@ -11,6 +11,11 @@ use geo::{
 
 // NOTE: this file uses f64 coordinates, not i32 as in other files.
 
+const K_TYPE: &str = "tag";
+const V_MULTIPOLY: &str = "multipolygon";
+const R_OUTER: &str = "outer";
+const R_INNER: &str = "inner";
+
 impl I32LonLat {
     /// Get a coordinate using f64 degrees of longitude and latitude.
     pub fn as_degree_coord(&self) -> Coord<f64> {
@@ -69,8 +74,8 @@ use ToPolygonResult as ToPoly;
 pub fn try_mp_relation_as_area(ds: &DataSet, rel: &Relation) -> ToPolygonResult {
     // require tag: type=multipolygon
     {
-        let t = OsmString::assert_from("type");
-        let mp = OsmString::assert_from("multipolygon");
+        let t = OsmString::try_from(K_TYPE).unwrap();
+        let mp = OsmString::try_from(V_MULTIPOLY).unwrap();
         if !rel.tags().has_tag(&t, &mp) {
             return ToPoly::Err(OgcConvertError("missing tag: type=multipolygon".into()));
         }
@@ -95,7 +100,7 @@ pub fn try_mp_relation_as_area(ds: &DataSet, rel: &Relation) -> ToPolygonResult 
         .collect::<Vec<(&Way, &OsmString)>>();
 
     // get members with role = outer, merge into LineStrings
-    let mut outer = match filter_ways_by_role(&way_members, "outer") {
+    let mut outer = match filter_ways_by_role(&way_members, R_OUTER) {
         Ok(ways) => match merge_ways_to_lines(ds, &ways) {
             Ok(geom) => geom,
             Err(e) => return ToPoly::Err(e),
@@ -104,7 +109,7 @@ pub fn try_mp_relation_as_area(ds: &DataSet, rel: &Relation) -> ToPolygonResult 
     };
 
     // get members with role = inner (may be empty), merge into LineStrings
-    let mut inner = match filter_ways_by_role(&way_members, "inner") {
+    let mut inner = match filter_ways_by_role(&way_members, R_INNER) {
         Ok(ways) => {
             if ways.is_empty() {
                 vec![]
@@ -353,7 +358,7 @@ mod tests {
             ],
         );
 
-        let outer_role = OsmString::assert_from("outer");
+        let outer_role = OsmString::assert_from(R_OUTER);
         let mut mp = Relation::new(
             -1,
             vec![
@@ -364,8 +369,8 @@ mod tests {
             ],
         );
         mp.tags_mut().insert(
-            OsmString::assert_from("type"),
-            OsmString::assert_from("multipolygon"),
+            OsmString::assert_from(K_TYPE),
+            OsmString::assert_from(V_MULTIPOLY),
         );
 
         let poly = match dbg!(try_mp_relation_as_area(&ds, &mp)) {
@@ -411,8 +416,8 @@ mod tests {
             ],
         );
 
-        let outer_role = OsmString::assert_from("outer");
-        let inner_role = OsmString::assert_from("inner");
+        let outer_role = OsmString::assert_from(R_OUTER);
+        let inner_role = OsmString::assert_from(R_INNER);
         let mut mp = Relation::new(
             -1,
             vec![
@@ -425,8 +430,8 @@ mod tests {
             ],
         );
         mp.tags_mut().insert(
-            OsmString::assert_from("type"),
-            OsmString::assert_from("multipolygon"),
+            OsmString::assert_from(K_TYPE),
+            OsmString::assert_from(V_MULTIPOLY),
         );
 
         let poly = match dbg!(try_mp_relation_as_area(&ds, &mp)) {
@@ -481,8 +486,8 @@ mod tests {
             ],
         );
 
-        let outer_role = OsmString::assert_from("outer");
-        let inner_role = OsmString::assert_from("inner");
+        let outer_role = OsmString::assert_from(R_OUTER);
+        let inner_role = OsmString::assert_from(R_INNER);
         let mut rel = Relation::new(
             -1,
             vec![
@@ -493,8 +498,8 @@ mod tests {
             ],
         );
         rel.tags_mut().insert(
-            OsmString::assert_from("type"),
-            OsmString::assert_from("multipolygon"),
+            OsmString::assert_from(K_TYPE),
+            OsmString::assert_from(V_MULTIPOLY),
         );
 
         let mp = match dbg!(try_mp_relation_as_area(&ds, &rel)) {
@@ -536,25 +541,29 @@ mod tests {
         make_nodes(
             &mut ds,
             &[
-                (1, (-122.685, 45.511)), // line
-                (2, (-122.686, 45.512)), // line
-                (3, (-122.687, 45.513)), // line
-                (4, (-122.700, 45.500)), // outer
-                (5, (-122.720, 45.500)), // outer
-                (6, (-122.710, 45.520)), // outer
-                (7, (-122.705, 45.505)), // inner
-                (8, (-122.715, 45.505)), // inner
-                (9, (-122.707, 45.515)), // inner
+                (1, (-122.685, 45.511)), // w1
+                (2, (-122.686, 45.512)), // w1
+                (3, (-122.687, 45.513)), // w1
+                (4, (-122.700, 45.500)), // w2: outer
+                (5, (-122.720, 45.500)), // w2: outer
+                (6, (-122.710, 45.520)), // w2: outer
+                (7, (-122.705, 45.505)), // w3: inner
+                (8, (-122.715, 45.505)), // w3: inner
+                (9, (-122.707, 45.515)), // w3: inner
                 (10, (-122.679, 45.518)),
             ],
         );
         make_ways(
             &mut ds,
-            &[(1, &[1, 2, 3]), (2, &[4, 5, 6, 4]), (3, &[7, 8, 9, 7])],
+            &[
+                (1, &[1, 2, 3]),
+                (2, &[4, 5, 6, 4]), // outer
+                (3, &[7, 8, 9, 7]), // inner
+            ],
         );
 
-        let outer_role = OsmString::assert_from("outer");
-        let inner_role = OsmString::assert_from("inner");
+        let outer_role = OsmString::assert_from(R_OUTER);
+        let inner_role = OsmString::assert_from(R_INNER);
         let mut mp_rel = Relation::new(
             1,
             vec![
@@ -563,8 +572,8 @@ mod tests {
             ],
         );
         mp_rel.tags_mut().insert(
-            OsmString::assert_from("type"),
-            OsmString::assert_from("multipolygon"),
+            OsmString::assert_from(K_TYPE),
+            OsmString::assert_from(V_MULTIPOLY),
         );
         ds.rels.insert(1, mp_rel);
 

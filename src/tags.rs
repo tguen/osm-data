@@ -6,6 +6,7 @@ use std::fmt;
 use std::hash::Hash;
 use std::ops;
 use std::str;
+use std::str::FromStr;
 
 //
 
@@ -27,8 +28,7 @@ impl OsmString {
     /// Creates an OsmString object containing the string passed as argument.
     /// Panics if str contains more than [STRING_MAX_LENGTH] chars
     pub fn assert_from(str: &str) -> Self {
-        assert!(str.chars().count() <= STRING_MAX_LENGTH);
-        Self(str.into())
+        Self::try_from(str).unwrap()
     }
 }
 
@@ -153,7 +153,7 @@ impl ops::Index<&String> for TagMap {
     type Output = OsmString;
 
     fn index(&self, index: &String) -> &Self::Output {
-        &self.0[&OsmString::assert_from(index)]
+        &self.0[&OsmString::from_str(index).unwrap()]
     }
 }
 
@@ -161,7 +161,7 @@ impl ops::Index<&str> for TagMap {
     type Output = OsmString;
 
     fn index(&self, index: &str) -> &Self::Output {
-        &self.0[&OsmString::assert_from(index)]
+        &self.0[&OsmString::from_str(index).unwrap()]
     }
 }
 
@@ -173,13 +173,17 @@ impl ops::IndexMut<&OsmString> for TagMap {
 
 impl ops::IndexMut<&String> for TagMap {
     fn index_mut(&mut self, index: &String) -> &mut Self::Output {
-        self.0.get_mut(&OsmString::assert_from(index)).unwrap()
+        self.0
+            .get_mut(&OsmString::from_str(index).unwrap())
+            .unwrap()
     }
 }
 
 impl ops::IndexMut<&str> for TagMap {
     fn index_mut(&mut self, index: &str) -> &mut Self::Output {
-        self.0.get_mut(&OsmString::assert_from(index)).unwrap()
+        self.0
+            .get_mut(&OsmString::from_str(index).unwrap())
+            .unwrap()
     }
 }
 

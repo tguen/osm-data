@@ -348,7 +348,7 @@ fn get_member(attrs: &HashMap<String, String>) -> Result<Member, Error> {
             )));
         }
     };
-    Ok(Member::from(feature_id, OsmString::assert_from(role))) // FIXME
+    Ok(Member::from(feature_id, OsmString::from_str(role)?))
 }
 
 fn add_tag(
@@ -369,7 +369,7 @@ fn add_tag(
             ELEM_TAG, key
         )));
     };
-    let (key, val) = (OsmString::assert_from(key), OsmString::assert_from(val));
+    let (key, val) = (OsmString::from_str(key)?, OsmString::from_str(val)?);
 
     fn get_feature<'a, T: Tagged>(
         stack_top: &str,
