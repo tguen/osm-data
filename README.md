@@ -1,6 +1,6 @@
 # osm-data
 
-`osm-data` is a library for handling OpenStreetMap data. The fundamental types are `Node`, `Way` & `Relation`. Each of these contains `Metadata` and a `TagMap`. Nodes have an `I32LonLat` coordinate, ways have a list of node ids, and relations have a list of `Member`. 
+`osm-data` is a library for handling OpenStreetMap data. The fundamental types are `Node`, `Way` & `Relation`. Each of these contains `Metadata` and a `TagMap`. Nodes have coordinates in a `LonLat`, ways have a list of node ids, and relations have a list of `Member`.
 
 `OsmString` enforces OSM's max string length of 255 UTF-8 characters, and `DataSet` holds a set of features and enables quick lookup using a `FeatureId`.
 
@@ -36,7 +36,7 @@ let mut ds = DataSet::new();
 
 ds.add_node(Node::new(1, (123_4567890, -10_1234567).try_into().unwrap()));
 ds.add_node(Node::new(2, (123.4, -9.8).try_into().unwrap()));
-ds.add_node(Node::new(3, I32LonLat::try_from_f64(123., -8.).unwrap()));
+ds.add_node(Node::new(3, LonLat::try_from_f64(123., -8.).unwrap()));
 
 let way = Way::new(1, vec![1, 2, 3]);
 let role = OsmString::try_from("some role").unwrap();
@@ -54,9 +54,10 @@ ds.add_relation(relation);
 
 let result = ds.find_mut(FeatureId::Relation(1));
 if let FeatureRefMut::Relation(rel) = result {
-    let key = "key".try_into().unwrap();
-    let val = "value".try_into().unwrap();
-    rel.tags_mut().insert(key, val);
+    rel.tags_mut().insert(
+        "key".try_into().unwrap(),
+        "value".try_into().unwrap()
+    );
 }
 ```
 

@@ -8,18 +8,16 @@ use std::ops;
 use std::str;
 use std::str::FromStr;
 
-//
-
-/// The maximum number of characters (UTF-8 code points) that a string may
-/// contain, as defined by the OpenStreetMap API.
-pub const STRING_MAX_LENGTH: usize = 255;
-
 /// A string with a maximum length of [STRING_MAX_LENGTH] characters. Used
 /// for tag keys and values, and relation member roles.
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
 pub struct OsmString(String);
 
 impl OsmString {
+    /// The maximum number of characters (UTF-8 code points) that a string may
+    /// contain, as defined by the OpenStreetMap API.
+    pub const MAX_LENGTH: usize = 255;
+
     /// Creates an empty OsmString object.
     pub fn new() -> Self {
         Self(String::new())
@@ -44,7 +42,7 @@ impl TryFrom<String> for OsmString {
     type Error = crate::error::Error;
 
     fn try_from(str: String) -> Result<Self, Self::Error> {
-        if str.chars().count() > STRING_MAX_LENGTH {
+        if str.chars().count() > OsmString::MAX_LENGTH {
             return Err(TagTooLongError);
         }
         Ok(OsmString(str))

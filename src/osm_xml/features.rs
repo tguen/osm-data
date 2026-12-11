@@ -379,8 +379,7 @@ fn metadata_attrs(metadata: &Metadata) -> String {
 
 fn write_node(node: &Node, mut out: &mut dyn Write) -> Result<(), io::Error> {
     let mut attrs = metadata_attrs(node.metadata());
-    let lon = (node.location.longitude as f64) / 1e7;
-    let lat = (node.location.latitude as f64) / 1e7;
+    let (lon, lat) = node.location.to_floats();
     attrs += attr_to_string(A_LON, &lon.to_string()).as_str();
     attrs += attr_to_string(A_LAT, &lat.to_string()).as_str();
     if node.tags().is_empty() {

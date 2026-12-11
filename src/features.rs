@@ -1,5 +1,5 @@
+use crate::coordinates::LonLat;
 use crate::error::Error::{self, MissingFeatureError};
-use crate::i32_geometry::I32LonLat;
 use crate::tags::*;
 use std::collections::HashMap;
 use std::vec::Vec;
@@ -99,7 +99,7 @@ pub struct Node {
 
     /// A coordinate using i32 longitude and latitude values which represent
     /// degrees divided by 1e7.
-    pub location: I32LonLat,
+    pub location: LonLat,
 }
 
 impl Node {
@@ -107,7 +107,7 @@ impl Node {
     ///
     /// This function is intended for creating features from a complete set of
     /// data, i.e. data from the database via the API.
-    pub fn from(metadata: Metadata, tags: TagMap, location: I32LonLat) -> Self {
+    pub fn from(metadata: Metadata, tags: TagMap, location: LonLat) -> Self {
         Self {
             metadata,
             tags,
@@ -117,7 +117,7 @@ impl Node {
 
     /// Create a new node using an id number that is **unique among node
     /// features** and a coordinate.
-    pub fn new(id_num: i64, location: I32LonLat) -> Self {
+    pub fn new(id_num: i64, location: LonLat) -> Self {
         Self {
             metadata: metadata_for_new_feature(id_num),
             tags: TagMap::new(),
@@ -504,7 +504,7 @@ mod tests {
                 ("wikidata", "Q3870"),
                 ("wikipedia", "en:Nairobi"),
             ]),
-            I32LonLat::try_from_i32(-1_2890006, 36_8172812).unwrap(),
+            LonLat::try_from_i32(-1_2890006, 36_8172812).unwrap(),
         );
         assert_eq!(nairobi.metadata.id_num, 27565105);
         assert_eq!(nairobi.tags["name"], OsmString::assert_from("Nairobi"));

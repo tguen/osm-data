@@ -1,7 +1,7 @@
 use crate::{
+    coordinates::LonLat,
     error::Error::{self, MissingFeatureError, OgcConvertError},
     features::*,
-    i32_geometry::*,
     tags::*,
 };
 use geo::{
@@ -16,22 +16,22 @@ const V_MULTIPOLY: &str = "multipolygon";
 const R_OUTER: &str = "outer";
 const R_INNER: &str = "inner";
 
-impl I32LonLat {
-    /// Get a coordinate using f64 degrees of longitude and latitude.
-    pub fn as_degree_coord(&self) -> Coord<f64> {
+impl LonLat {
+    /// Get coordinates as f64 degrees of longitude and latitude.
+    pub fn as_geo_coord(&self) -> Coord<f64> {
         Coord::from(self.to_floats())
     }
 }
 
 impl Node {
-    /// Get a [Point] OGC geometry with a coordinate using f64 degrees of
+    /// Get a [Point] OGC simple feature with coordinates as f64 degrees of
     /// longitude and latitude.
     pub fn as_point(&self) -> Point {
         Point::from(self.location.to_floats())
     }
 
-    /// Get a coordinate using f64 degrees of longitude and latitude.
-    pub fn as_degree_coord(&self) -> Coord<f64> {
+    /// Get coordinates as f64 degrees of longitude and latitude.
+    pub fn as_geo_coord(&self) -> Coord<f64> {
         Coord::from(self.location.to_floats())
     }
 }
@@ -41,7 +41,7 @@ impl Node {
 /// Attempt to convert a [Way] into a [LineString]. Returns an error if any nodes
 /// it refers to are missing.
 pub fn try_way_as_line_string(ds: &DataSet, way: &Way) -> Result<LineString, Error> {
-    let coordinates = ds.map_all_nodes_for_way(way, |n| n.as_degree_coord())?;
+    let coordinates = ds.map_all_nodes_for_way(way, |n| n.as_geo_coord())?;
     Ok(LineString::new(coordinates))
 }
 
@@ -52,7 +52,7 @@ pub fn try_way_as_polygon(ds: &DataSet, way: &Way) -> Result<Polygon, Error> {
     if !way.is_closed() {
         return Err(OgcConvertError("way is not closed".into()));
     }
-    let coordinates = ds.map_all_nodes_for_way(way, |n| n.as_degree_coord())?;
+    let coordinates = ds.map_all_nodes_for_way(way, |n| n.as_geo_coord())?;
     let poly = Polygon::new(LineString::new(coordinates), vec![]);
     poly.orient(Direction::Default);
     Ok(poly)
@@ -204,7 +204,7 @@ fn merge_ways_to_lines<'a>(ds: &'a DataSet, ways: &Vec<&'a Way>) -> Result<Vec<L
         if ring.first().unwrap().id() == ring.last().unwrap().id() {
             // eprintln!("completed ring");
             rings.push(LineString::new(
-                ring.iter().map(|&n| n.as_degree_coord()).collect(),
+                ring.iter().map(|&n| n.as_geo_coord()).collect(),
             ));
             ring = vec![];
         }

@@ -1,4 +1,4 @@
-use crate::tags::STRING_MAX_LENGTH;
+use crate::tags::OsmString;
 use std::fmt::{Display, Formatter, Result};
 
 /// Type used as an Error for any Result returned from this crate
@@ -37,7 +37,7 @@ impl Display for Error {
                 write!(
                     f,
                     "Exceeded max string length of {} characters",
-                    STRING_MAX_LENGTH
+                    OsmString::MAX_LENGTH
                 )
             }
             Self::LonLatBoundsError(message) => {
