@@ -1,7 +1,6 @@
 use super::constants::*;
 use crate::error::Error::{self, XmlParseError};
 use crate::features::*;
-use crate::i32_geometry::I32LonLat;
 use crate::tags::*;
 
 use std::collections::HashMap;
@@ -14,7 +13,7 @@ use xml::reader::{EventReader, XmlEvent::*};
 /// format and return a boxed [DataSet] built from the file contents, or an
 /// [XmlParseError] if parsing fails.
 pub fn read_features_to_box<R: Read>(read: &mut io::BufReader<R>) -> Result<Box<DataSet>, Error> {
-    let mut data = Box::from(DataSet::default());
+    let mut data = Box::from(DataSet::new());
     read_features(&mut data, read)?;
     Ok(data)
 }
@@ -23,7 +22,7 @@ pub fn read_features_to_box<R: Read>(read: &mut io::BufReader<R>) -> Result<Box<
 /// format and return a reference-counted [DataSet] built from the file
 /// contents, or an [XmlParseError] if parsing fails.
 pub fn read_features_to_rc<R: Read>(read: &mut io::BufReader<R>) -> Result<Rc<DataSet>, Error> {
-    let mut rc = Rc::from(DataSet::default());
+    let mut rc = Rc::from(DataSet::new());
     let data = Rc::get_mut(&mut rc).unwrap();
     read_features(data, read)?;
     Ok(rc)
@@ -125,7 +124,7 @@ fn parse_start_element(
                 let metadata = get_metadata(attr_map)?;
                 let lon = parse_option::<f64>(&attr_map.get(A_LON))?;
                 let lat = parse_option::<f64>(&attr_map.get(A_LAT))?;
-                Node::from(metadata, TagMap::new(), I32LonLat::from_floats(lon, lat))
+                Node::from(metadata, TagMap::new(), (lon, lat).try_into()?)
             };
             let id = node.metadata().id_num;
             data.nodes.insert(id, node);
@@ -276,7 +275,7 @@ fn get_member(attrs: &HashMap<String, String>) -> Result<Member, Error> {
             )));
         }
     };
-    Ok(Member::from(feature_id, OsmString::from_str(role)?))
+    Ok(Member::with_role(feature_id, OsmString::from_str(role)?))
 }
 
 fn add_tag(

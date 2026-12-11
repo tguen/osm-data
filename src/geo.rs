@@ -86,7 +86,7 @@ pub fn try_mp_relation_as_area(ds: &DataSet, rel: &Relation) -> ToPolygonResult 
     {
         let has_non_way = members
             .iter()
-            .any(|member| !matches!(member.feature_ref, FeatureReference::Way(_)));
+            .any(|member| !matches!(member.feature_ref, FeatureRef::Way(_)));
         if has_non_way {
             return ToPoly::Err(OgcConvertError("has non-way members".into()));
         }
@@ -94,33 +94,33 @@ pub fn try_mp_relation_as_area(ds: &DataSet, rel: &Relation) -> ToPolygonResult 
     let way_members = members
         .iter()
         .filter_map(|member| match member.feature_ref {
-            FeatureReference::Way(way_ref) => Some((way_ref, &member.role)),
+            FeatureRef::Way(way_ref) => Some((way_ref, &member.role)),
             _ => None,
         })
         .collect::<Vec<(&Way, &OsmString)>>();
 
     // get members with role = outer, merge into LineStrings
     let mut outer = match filter_ways_by_role(&way_members, R_OUTER) {
-        Ok(ways) => match merge_ways_to_lines(ds, &ways) {
-            Ok(geom) => geom,
-            Err(e) => return ToPoly::Err(e),
-        },
         Err(e) => return ToPoly::Err(e),
+        Ok(ways) => match merge_ways_to_lines(ds, &ways) {
+            Err(e) => return ToPoly::Err(e),
+            Ok(geom) => geom,
+        },
     };
 
     // get members with role = inner (may be empty), merge into LineStrings
     let mut inner = match filter_ways_by_role(&way_members, R_INNER) {
+        Err(e) => return ToPoly::Err(e),
         Ok(ways) => {
             if ways.is_empty() {
                 vec![]
             } else {
                 match merge_ways_to_lines(ds, &ways) {
-                    Ok(geom) => geom,
                     Err(e) => return ToPoly::Err(e),
+                    Ok(geom) => geom,
                 }
             }
         }
-        Err(e) => return ToPoly::Err(e),
     };
 
     // build final geometry
@@ -193,22 +193,15 @@ fn merge_ways_to_lines<'a>(ds: &'a DataSet, ways: &Vec<&'a Way>) -> Result<Vec<L
         if ring.is_empty() {
             ring.append(segment);
         } else {
-            let ring_l = ring.last().unwrap().metadata().id_num;
-            let segment_f = segment.first().unwrap().metadata().id_num;
-            let segment_l = segment.last().unwrap().metadata().id_num;
-            if ring_l == segment_f {
-                let add = segment[1..].to_vec();
-                ring = [ring, add].concat();
-            } else if ring_l == segment_l {
-                let last = segment.len() - 1;
-                let mut add = segment[..last].to_vec();
-                add.reverse();
-                ring = [ring, add].concat();
-            }
+            let ring_l = ring.last().unwrap().id();
+            if ring_l == segment.first().unwrap().id() {
+                ring.extend(segment[1..].iter());
+            } else if ring_l == segment.last().unwrap().id() {
+                segment.reverse();
+                ring.extend(segment[1..].iter());
+            };
         }
-        let ring_f = ring.first().unwrap().metadata().id_num;
-        let ring_l = ring.last().unwrap().metadata().id_num;
-        if ring_f == ring_l {
+        if ring.first().unwrap().id() == ring.last().unwrap().id() {
             // eprintln!("completed ring");
             rings.push(LineString::new(
                 ring.iter().map(|&n| n.as_degree_coord()).collect(),
@@ -229,11 +222,11 @@ pub fn try_rel_to_collection(ds: &DataSet, rel: &Relation) -> Result<GeometryCol
     let mut geom: Vec<Geometry> = vec![];
     for member in members {
         match member.feature_ref {
-            FeatureReference::Missing(_) => return Err(MissingFeatureError),
-            FeatureReference::Node(node) => {
+            FeatureRef::Missing(_) => return Err(MissingFeatureError),
+            FeatureRef::Node(node) => {
                 geom.push(Geometry::Point(node.as_point()));
             }
-            FeatureReference::Way(way) => {
+            FeatureRef::Way(way) => {
                 let result = try_way_as_polygon(ds, way);
                 match result {
                     Ok(poly) => {
@@ -245,7 +238,7 @@ pub fn try_rel_to_collection(ds: &DataSet, rel: &Relation) -> Result<GeometryCol
                     }
                 }
             }
-            FeatureReference::Relation(rel) => {
+            FeatureRef::Relation(rel) => {
                 let result = try_mp_relation_as_area(ds, rel);
                 match result {
                     ToPolygonResult::Polygon(poly) => {
@@ -273,23 +266,21 @@ mod tests {
     use geo::wkt;
 
     fn make_nodes(ds: &mut DataSet, node_data: &[(i64, (f64, f64))]) {
-        for nd in node_data {
-            let (id, (lon, lat)) = *nd;
-            ds.nodes
-                .insert(nd.0, Node::new(id, I32LonLat::from_floats(lon, lat)));
+        for &(id, lon_lat) in node_data {
+            let coordinate = lon_lat.try_into().unwrap();
+            ds.nodes.insert(id, Node::new(id, coordinate));
         }
     }
 
     fn make_ways(ds: &mut DataSet, way_data: &[(i64, &[i64])]) {
-        for wd in way_data {
-            let (id, nodes) = *wd;
-            ds.ways.insert(wd.0, Way::new(id, nodes.to_vec()));
+        for &(id, nodes) in way_data {
+            ds.ways.insert(id, Way::new(id, nodes.to_vec()));
         }
     }
 
     #[test]
     fn way_to_line_string() {
-        let mut ds = DataSet::default();
+        let mut ds = DataSet::new();
         make_nodes(
             &mut ds,
             &[
@@ -315,7 +306,7 @@ mod tests {
 
     #[test]
     fn way_to_polygon() {
-        let mut ds = DataSet::default();
+        let mut ds = DataSet::new();
         make_nodes(
             &mut ds,
             &[
@@ -338,7 +329,7 @@ mod tests {
 
     #[test]
     fn rel_to_polygon() {
-        let mut ds = DataSet::default();
+        let mut ds = DataSet::new();
         make_nodes(
             &mut ds,
             &[
@@ -362,10 +353,10 @@ mod tests {
         let mut mp = Relation::new(
             -1,
             vec![
-                Member::from(FeatureId::Way(-1), outer_role.clone()),
-                Member::from(FeatureId::Way(-2), outer_role.clone()),
-                Member::from(FeatureId::Way(-3), outer_role.clone()),
-                Member::from(FeatureId::Way(-4), outer_role.clone()),
+                Member::with_role(FeatureId::Way(-1), outer_role.clone()),
+                Member::with_role(FeatureId::Way(-2), outer_role.clone()),
+                Member::with_role(FeatureId::Way(-3), outer_role.clone()),
+                Member::with_role(FeatureId::Way(-4), outer_role.clone()),
             ],
         );
         mp.tags_mut().insert(
@@ -390,7 +381,7 @@ mod tests {
 
     #[test]
     fn rel_to_polygon_with_inner() {
-        let mut ds = DataSet::default();
+        let mut ds = DataSet::new();
         make_nodes(
             &mut ds,
             &[
@@ -421,12 +412,12 @@ mod tests {
         let mut mp = Relation::new(
             -1,
             vec![
-                Member::from(FeatureId::Way(-1), outer_role.clone()),
-                Member::from(FeatureId::Way(-2), outer_role.clone()),
-                Member::from(FeatureId::Way(-3), inner_role.clone()),
-                Member::from(FeatureId::Way(-4), inner_role.clone()),
-                Member::from(FeatureId::Way(-5), inner_role.clone()),
-                Member::from(FeatureId::Way(-6), inner_role.clone()),
+                Member::with_role(FeatureId::Way(-1), outer_role.clone()),
+                Member::with_role(FeatureId::Way(-2), outer_role.clone()),
+                Member::with_role(FeatureId::Way(-3), inner_role.clone()),
+                Member::with_role(FeatureId::Way(-4), inner_role.clone()),
+                Member::with_role(FeatureId::Way(-5), inner_role.clone()),
+                Member::with_role(FeatureId::Way(-6), inner_role.clone()),
             ],
         );
         mp.tags_mut().insert(
@@ -454,7 +445,7 @@ mod tests {
 
     #[test]
     fn rel_to_multipolygon() {
-        let mut ds = DataSet::default();
+        let mut ds = DataSet::new();
         make_nodes(
             &mut ds,
             &[
@@ -491,10 +482,10 @@ mod tests {
         let mut rel = Relation::new(
             -1,
             vec![
-                Member::from(FeatureId::Way(1), outer_role.clone()),
-                Member::from(FeatureId::Way(2), inner_role.clone()),
-                Member::from(FeatureId::Way(3), outer_role.clone()),
-                Member::from(FeatureId::Way(4), inner_role.clone()),
+                Member::with_role(FeatureId::Way(1), outer_role.clone()),
+                Member::with_role(FeatureId::Way(2), inner_role.clone()),
+                Member::with_role(FeatureId::Way(3), outer_role.clone()),
+                Member::with_role(FeatureId::Way(4), inner_role.clone()),
             ],
         );
         rel.tags_mut().insert(
@@ -537,7 +528,7 @@ mod tests {
 
     #[test]
     fn rel_to_geom_collection() {
-        let mut ds = DataSet::default();
+        let mut ds = DataSet::new();
         make_nodes(
             &mut ds,
             &[
@@ -567,8 +558,8 @@ mod tests {
         let mut mp_rel = Relation::new(
             1,
             vec![
-                Member::from(FeatureId::Way(2), outer_role),
-                Member::from(FeatureId::Way(3), inner_role),
+                Member::with_role(FeatureId::Way(2), outer_role),
+                Member::with_role(FeatureId::Way(3), inner_role),
             ],
         );
         mp_rel.tags_mut().insert(
@@ -580,9 +571,9 @@ mod tests {
         let coll_rel = Relation::new(
             2,
             vec![
-                Member::without_role(FeatureId::Node(10)),
-                Member::without_role(FeatureId::Way(1)),
-                Member::without_role(FeatureId::Relation(1)),
+                Member::new(FeatureId::Node(10)),
+                Member::new(FeatureId::Way(1)),
+                Member::new(FeatureId::Relation(1)),
             ],
         );
 

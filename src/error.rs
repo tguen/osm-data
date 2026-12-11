@@ -12,10 +12,16 @@ pub enum Error {
     /// defined by the OSM XML specification.
     TagTooLongError,
 
+    /// Indicates a coordinate was given invalid values, e.g. latitude outside
+    /// of the [-90, 90] degree range or NaN / Inf float values.
+    LonLatBoundsError(String),
+
     /// Indicates a failure to parse data as OSM XML. The contained string will
     /// provide additional information.
     XmlParseError(String),
 
+    /// Indicates a failure to convert an OSM feature into an OGC simple
+    /// feature.
     OgcConvertError(String),
 }
 
@@ -33,6 +39,9 @@ impl Display for Error {
                     "Exceeded max string length of {} characters",
                     STRING_MAX_LENGTH
                 )
+            }
+            Self::LonLatBoundsError(message) => {
+                write!(f, "Failed coordinate bounds check: {}", message)
             }
             Self::XmlParseError(message) => {
                 write!(f, "Failed to parse OSM XML: {}", message)

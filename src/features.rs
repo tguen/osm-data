@@ -7,7 +7,7 @@ use std::vec::Vec;
 /// A unique identifier for an OSM feature. The values correspond to the three
 /// OSM types, each containing an i64. These can be used to look up a feature
 /// object in a [DataSet].
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FeatureId {
     Node(i64),
     Way(i64),
@@ -226,14 +226,14 @@ pub struct Member {
 }
 
 impl Member {
-    pub fn without_role(feature_id: FeatureId) -> Self {
+    pub fn new(feature_id: FeatureId) -> Self {
         Self {
             feature_id,
             role: OsmString::new(),
         }
     }
 
-    pub fn from(feature_id: FeatureId, role: OsmString) -> Self {
+    pub fn with_role(feature_id: FeatureId, role: OsmString) -> Self {
         Self { feature_id, role }
     }
 }
@@ -298,21 +298,30 @@ impl Tagged for Relation {
     }
 }
 
-//
+// DataSet ///////////////////////////////////////
 
 /// Enables converting members of a relation from ids to references if they are
 /// in the data set.
-pub enum FeatureReference<'a> {
+pub enum FeatureRef<'a> {
     Node(&'a Node),
     Way(&'a Way),
     Relation(&'a Relation),
     Missing(FeatureId),
 }
 
-/// A [FeatureReference] paired with a `role` [OsmString].
+/// Enables converting members of a relation from ids to mutable references if
+/// they are in the data set.
+pub enum FeatureRefMut<'a> {
+    Node(&'a mut Node),
+    Way(&'a mut Way),
+    Relation(&'a mut Relation),
+    Missing(FeatureId),
+}
+
+/// A [FeatureRef] paired with a `role` [OsmString].
 pub struct MemberRef<'a> {
     /// A reference to another feature.
-    pub feature_ref: FeatureReference<'a>,
+    pub feature_ref: FeatureRef<'a>,
 
     /// A string that indicates the feature's role within the relation. The
     /// content depends on the value of the relation's `type` tag.
@@ -320,13 +329,12 @@ pub struct MemberRef<'a> {
 }
 
 impl<'a> MemberRef<'a> {
-    pub fn from(feature_ref: FeatureReference<'a>, role: OsmString) -> Self {
+    pub fn from(feature_ref: FeatureRef<'a>, role: OsmString) -> Self {
         Self { feature_ref, role }
     }
 }
 
-// DataSet ///////////////////////////////////////
-
+// TODO check what implication HashMap has in terms of heap chunk size
 // TODO R* tree? Will it work with ways/rels that don't contain geometry?
 /// A set of features of any type; each type is stored in a map indexed by the
 /// feature id
@@ -343,6 +351,26 @@ pub struct DataSet {
 }
 
 impl DataSet {
+    /// Create a data set with no features.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add a node to the data set.
+    pub fn add_node(&mut self, node: Node) {
+        self.nodes.insert(node.metadata().id_num, node);
+    }
+
+    /// Add a way to the data set.
+    pub fn add_way(&mut self, way: Way) {
+        self.ways.insert(way.metadata().id_num, way);
+    }
+
+    /// Add a relation to the data set.
+    pub fn add_relation(&mut self, rel: Relation) {
+        self.rels.insert(rel.metadata().id_num, rel);
+    }
+
     /// Get a list of references to the nodes within a way.
     ///
     /// Returns an error if any of the nodes are missing.
@@ -381,19 +409,37 @@ impl DataSet {
     }
 
     /// Get a reference to the feature with the specified id, if present.
-    pub fn find<'a>(&'a self, feature_id: FeatureId) -> FeatureReference<'a> {
+    pub fn find<'a>(&'a self, feature_id: FeatureId) -> FeatureRef<'a> {
         match feature_id {
             FeatureId::Node(id) => match self.nodes.get(&id) {
-                Some(node) => FeatureReference::Node(node),
-                None => FeatureReference::Missing(feature_id),
+                Some(node) => FeatureRef::Node(node),
+                None => FeatureRef::Missing(feature_id),
             },
             FeatureId::Way(id) => match self.ways.get(&id) {
-                Some(way) => FeatureReference::Way(way),
-                None => FeatureReference::Missing(feature_id),
+                Some(way) => FeatureRef::Way(way),
+                None => FeatureRef::Missing(feature_id),
             },
             FeatureId::Relation(id) => match self.rels.get(&id) {
-                Some(rel) => FeatureReference::Relation(rel),
-                None => FeatureReference::Missing(feature_id),
+                Some(rel) => FeatureRef::Relation(rel),
+                None => FeatureRef::Missing(feature_id),
+            },
+        }
+    }
+
+    /// Get a mutable reference to the feature with the specified id, if present.
+    pub fn find_mut<'a>(&'a mut self, feature_id: FeatureId) -> FeatureRefMut<'a> {
+        match feature_id {
+            FeatureId::Node(id) => match self.nodes.get_mut(&id) {
+                Some(node) => FeatureRefMut::Node(node),
+                None => FeatureRefMut::Missing(feature_id),
+            },
+            FeatureId::Way(id) => match self.ways.get_mut(&id) {
+                Some(way) => FeatureRefMut::Way(way),
+                None => FeatureRefMut::Missing(feature_id),
+            },
+            FeatureId::Relation(id) => match self.rels.get_mut(&id) {
+                Some(rel) => FeatureRefMut::Relation(rel),
+                None => FeatureRefMut::Missing(feature_id),
             },
         }
     }
@@ -417,9 +463,9 @@ mod tests {
     #[test]
     fn create() {
         let nodes = vec![
-            Node::new(1, I32LonLat::from_ints(-122_6700000, 45_5200000)),
-            Node::new(2, I32LonLat::from_floats(-122.67, 45.53)),
-            Node::new(3, I32LonLat::from_floats(-122.67, 45.55)),
+            Node::new(1, (-122_6700000, 45_5200000).try_into().unwrap()),
+            Node::new(2, (-122.67, 45.53).try_into().unwrap()),
+            Node::new(3, (-122.67, 45.55).try_into().unwrap()),
         ];
         let way = Way::new(1, vec![1, 2, 3]);
         assert_eq!(way.nodes.len(), 3);
@@ -428,10 +474,10 @@ mod tests {
             panic!()
         };
         let members = vec![
-            Member::from(nodes[0].id(), node_role.clone()),
-            Member::from(nodes[1].id(), node_role.clone()),
-            Member::from(nodes[2].id(), node_role.clone()),
-            Member::without_role(way.id()),
+            Member::with_role(nodes[0].id(), node_role.clone()),
+            Member::with_role(nodes[1].id(), node_role.clone()),
+            Member::with_role(nodes[2].id(), node_role.clone()),
+            Member::new(way.id()),
         ];
         let rel = Relation::new(1, members);
         assert_eq!(rel.members.len(), nodes.len() + 1);
@@ -458,7 +504,7 @@ mod tests {
                 ("wikidata", "Q3870"),
                 ("wikipedia", "en:Nairobi"),
             ]),
-            I32LonLat::from_ints(-1_2890006, 36_8172812),
+            I32LonLat::try_from_i32(-1_2890006, 36_8172812).unwrap(),
         );
         assert_eq!(nairobi.metadata.id_num, 27565105);
         assert_eq!(nairobi.tags["name"], OsmString::assert_from("Nairobi"));

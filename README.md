@@ -4,7 +4,7 @@
 
 `OsmString` enforces OSM's max string length of 255 UTF-8 characters, and `DataSet` holds a set of features and enables quick lookup using a `FeatureId`.
 
-Nodes, ways & relations can all be converted into standard OGC geometry types, which are provided by the [geo crate](https://crates.io/crates/geo).
+Nodes, ways & relations can all be converted into OGC simple features, which are provided by the [geo_types crate](https://crates.io/crates/geo_types).
 
 Tests include parsing OSM XML from the OSM API.
 
@@ -32,20 +32,32 @@ Tests include parsing OSM XML from the OSM API.
 ## Usage
 
 ```rust
-let nodes = vec![
-    Node::new(1, I32LonLat::from_ints(123_4567890, -10_1234567)),
-    Node::new(2, I32LonLat::from_floats(123.4, -9.8)),
-    Node::new(3, I32LonLat::from_floats(123., -8.)),
-];
-let way = Way::new(1, vec![1, 2, 3]);
+let mut ds = DataSet::new();
 
-let node_role = OsmString::try_from("node")?;
-let relation = Relation::new(1, vec![
-    Member::from(nodes[0].id(), node_role.clone()),
-    Member::from(nodes[1].id(), node_role.clone()),
-    Member::from(nodes[2].id(), node_role.clone()),
-    Member::without_role(way.id()),
-]);
+ds.add_node(Node::new(1, (123_4567890, -10_1234567).try_into().unwrap()));
+ds.add_node(Node::new(2, (123.4, -9.8).try_into().unwrap()));
+ds.add_node(Node::new(3, I32LonLat::try_from_f64(123., -8.).unwrap()));
+
+let way = Way::new(1, vec![1, 2, 3]);
+let role = OsmString::try_from("some role").unwrap();
+let relation = Relation::new(
+    1,
+    vec![
+        Member::with_role(FeatureId::Node(1), role),
+        Member::new(FeatureId::Node(2)),
+        Member::new(FeatureId::Node(3)),
+        Member::new(way.id()),
+    ],
+);
+ds.add_way(way);
+ds.add_relation(relation);
+
+let result = ds.find_mut(FeatureId::Relation(1));
+if let FeatureRefMut::Relation(rel) = result {
+    let key = "key".try_into().unwrap();
+    let val = "value".try_into().unwrap();
+    rel.tags_mut().insert(key, val);
+}
 ```
 
 Build the library with `cargo build`
