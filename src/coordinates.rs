@@ -3,11 +3,11 @@ use crate::error::Error;
 /// A geographic coordinate comprised of longitude and latitude values.
 ///
 /// As in OSM, these values are represented as i32 equal to degrees multiplied
-/// by 10 million, which allows higher precision than f32.
-///
-/// Note that latitude must be in the -90 to 90 range. Longitude will generally
-/// be in the -180 to 180 range, but this is not guaranteed. Features may be
-/// outside this range, e.g. features that span the antimeridian.
+/// by 1e7, which allows higher precision than f32.
+/// Note that latitude must be in the -90 to 90 range. Longitude must be in the
+/// range of i32 min/max divided by 1e7 (~214.7). It will generally be in the
+/// -180 to 180 range, but may be outside e.g. for ways that span the
+/// antimeridian.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LonLat {
     longitude: i32,
@@ -43,14 +43,15 @@ impl LonLat {
                 latitude
             )));
         }
-        if !longitude.is_finite() {
+        let lon_scaled = longitude * Self::F_TO_I_FACTOR;
+        if !longitude.is_finite() || lon_scaled < i32::MIN as f64 || lon_scaled > i32::MAX as f64 {
             return Err(Error::LonLatBoundsError(format!(
                 "longitude {} out of bounds",
                 longitude
             )));
         }
         Ok(Self {
-            longitude: (longitude * Self::F_TO_I_FACTOR) as i32,
+            longitude: lon_scaled as i32,
             latitude: (latitude * Self::F_TO_I_FACTOR) as i32,
         })
     }
@@ -93,7 +94,15 @@ mod tests {
     #[test]
     fn int_bounds() {
         assert!(LonLat::try_from_i32(0, 90_0000001).is_err());
+        assert!(LonLat::try_from_i32(0, -90_0000001).is_err());
         assert!(LonLat::try_from((0, 90_0000001)).is_err());
+        assert!(LonLat::try_from((0, -90_0000001)).is_err());
+
+        // ok
+        assert!(LonLat::try_from_i32(0, 90_0000000).is_ok());
+        assert!(LonLat::try_from_i32(0, -90_0000000).is_ok());
+        assert!(LonLat::try_from((0, 90_0000000)).is_ok());
+        assert!(LonLat::try_from((0, -90_0000000)).is_ok());
 
         assert_eq!(
             LonLat::try_from_i32(-123_0000000, 45_0000000).unwrap(),
@@ -112,9 +121,16 @@ mod tests {
         assert!(LonLat::try_from((f64::NAN, 0.)).is_err());
         assert!(LonLat::try_from((f64::INFINITY, 0.)).is_err());
 
+        assert!(LonLat::try_from_f64(214.7483648, 0.).is_err());
+        assert!(LonLat::try_from_f64(-214.7483649, 0.).is_err());
+        assert!(LonLat::try_from((214.7483648, 0.)).is_err());
+        assert!(LonLat::try_from((-214.7483649, 0.)).is_err());
+
         // ok
-        assert!(LonLat::try_from_f64(90.0000001, 0.).is_ok());
-        assert!(LonLat::try_from((90.0000001, 0.)).is_ok());
+        assert!(LonLat::try_from_f64(214.7483647, 0.).is_ok());
+        assert!(LonLat::try_from_f64(-214.7483648, 0.).is_ok());
+        assert!(LonLat::try_from((214.7483647, 0.)).is_ok());
+        assert!(LonLat::try_from((-214.7483648, 0.)).is_ok());
     }
 
     #[test]
